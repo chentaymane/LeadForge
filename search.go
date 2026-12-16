@@ -1,0 +1,273 @@
+package main
+
+import (
+	"encoding/base64"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var directoryDomains = map[string]bool{
+	"yelp.com": true, "yelp.fr": true, "pagesjaunes.fr": true, "houzz.com": true, "houzz.fr": true,
+	"tripadvisor.com": true, "tripadvisor.fr": true, "tripadvisor.co.uk": true, "facebook.com": true,
+	"instagram.com": true, "linkedin.com": true, "twitter.com": true, "x.com": true, "youtube.com": true,
+	"pinterest.com": true, "tiktok.com": true, "wikipedia.org": true, "amazon.com": true, "amazon.fr": true,
+	"google.com": true, "google.fr": true, "yellowpages.com": true, "yellowpages.ca": true, "yellowpages.fr": true,
+	"bbb.org": true, "angieslist.com": true, "thumbtack.com": true, "manta.com": true, "foursquare.com": true,
+	"cylex.fr": true, "cylex.com": true, "hotfrog.com": true, "hotfrog.fr": true, "kompass.com": true,
+	"societe.com": true, "indeed.com": true, "glassdoor.com": true, "glassdoor.fr": true, "leboncoin.fr": true,
+	"ebay.com": true, "ebay.fr": true, "etsy.com": true, "booking.com": true, "airbnb.com": true,
+	"opentable.com": true, "opentable.fr": true, "thefork.com": true, "thefork.fr": true, "lafourchette.com": true,
+	"trustpilot.com": true, "reddit.com": true, "quora.com": true, "medium.com": true, "crunchbase.com": true,
+	"pappers.fr": true, "infogreffe.fr": true, "annuaire-entreprises.data.gouv.fr": true, "justdial.com": true,
+	"sulekha.com": true, "olx.com": true, "craigslist.org": true, "producthunt.com": true, "g2.com": true,
+	"capterra.com": true, "mywed.com": true, "wherewedding.com": true, "wezoree.com": true, "mariages.net": true,
+	"weddingwire.com": true, "weddingwire.fr": true, "tripsavvy.com": true, "joinbookquest.com": true,
+	"parislibrairies.fr": true, "theknot.com": true, "zola.com": true, "meetup.com": true, "eventbrite.com": true,
+	"doctolib.fr": true, "goldenpages.be": true, "europages.com": true, "europages.fr": true, "clutch.co": true,
+	"sortlist.com": true, "sortlist.fr": true, "goodfirms.co": true, "guest-suite.com": true, "agendise.fr": true,
+	"thelocal.fr": true, "timeout.com": true, "timeout.fr": true,
+}
+
+var listicleRe = regexp.MustCompile(`(?i)\b(best|top\s*\d+|top\s+[a-z]+|guide|ranking|ranked|reviews?\s+of|comparison|\d+\s+(best|great|amazing|top))\b`)
+var blogPathRe = regexp.MustCompile(`(?i)/(blog|news|article|articles|guides?|magazine|culture|stories|wiki)\b`)
+
+func isDirectoryURL(rawurl string) bool {
+	h := hostKey(rawurl)
+	if directoryDomains[h] {
+		return true
+	}
+	for d := range directoryDomains {
+		if strings.HasSuffix(h, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNonBusinessResult(r SearchResult) bool {
+	if isDirectoryURL(r.URL) {
+		return true
+	}
+	if listicleRe.MatchString(r.Title) {
+		return true
+	}
+	if u, err := url.Parse(r.URL); err == nil && blogPathRe.MatchString(strings.ToLower(u.Path)) {
+		return true
+	}
+	return false
+}
+
+func decodeDuckRedirect(href string) string {
+	if strings.HasPrefix(href, "//") {
+		href = "https:" + href
+	}
+	if u, err := url.Parse(href); err == nil {
+		if uddg := u.Query().Get("uddg"); uddg != "" {
+			return decodeHTML(uddg)
+		}
+	}
+	return decodeHTML(href)
+}
+
+func parseDDGHTML(html string, limit int) []SearchResult {
+	anchorRe := regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
+	classRe := regexp.MustCompile(`(?i)class\s*=\s*["'][^"']*result__a`)
+	hrefRe := regexp.MustCompile(`(?i)href\s*=\s*["']([^"']+)["']`)
+	snippetRe := regexp.MustCompile(`(?is)class\s*=\s*["'][^"']*result__snippet[^"']*["'][^>]*>(.*?)</`)
+	var out []SearchResult
+	seen := map[string]bool{}
+	for _, loc := range anchorRe.FindAllStringSubmatchIndex(html, -1) {
+		if len(out) >= limit {
+			break
+		}
+		attrs := html[loc[2]:loc[3]]
+		label := html[loc[4]:loc[5]]
+		if !classRe.MatchString(attrs) {
+			continue
+		}
+		hm := hrefRe.FindStringSubmatch(attrs)
+		if hm == nil {
+			continue
+		}
+		href := decodeDuckRedirect(hm[1])
+		u, err := url.Parse(href)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		key := strings.TrimRight(u.String(), "/")
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		title := stripTags(label)
+		windowEnd := loc[1] + 1500
+		if windowEnd > len(html) {
+			windowEnd = len(html)
+		}
+		snippet := ""
+		if sm := snippetRe.FindStringSubmatch(html[loc[0]:windowEnd]); sm != nil {
+			snippet = stripTags(sm[1])
+		}
+		out = append(out, SearchResult{URL: u.String(), Title: title, Snippet: snippet})
+	}
+	return out
+}
+
+func parseDDGLite(html string, limit int) []SearchResult {
+	anchorRe := regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
+	classRe := regexp.MustCompile(`(?i)class\s*=\s*['"][^'"]*result-link`)
+	hrefRe := regexp.MustCompile(`(?i)href\s*=\s*['"]([^'"]+)['"]`)
+	snippetRe := regexp.MustCompile(`(?is)class=['"]result-snippet['"][^>]*>(.*?)</td>`)
+	var out []SearchResult
+	seen := map[string]bool{}
+	for _, loc := range anchorRe.FindAllStringSubmatchIndex(html, -1) {
+		if len(out) >= limit {
+			break
+		}
+		attrs := html[loc[2]:loc[3]]
+		label := html[loc[4]:loc[5]]
+		if !classRe.MatchString(attrs) {
+			continue
+		}
+		hm := hrefRe.FindStringSubmatch(attrs)
+		if hm == nil {
+			continue
+		}
+		href := decodeDuckRedirect(hm[1])
+		u, err := url.Parse(href)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		key := strings.TrimRight(u.String(), "/")
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		windowEnd := loc[1] + 1500
+		if windowEnd > len(html) {
+			windowEnd = len(html)
+		}
+		snippet := ""
+		if sm := snippetRe.FindStringSubmatch(html[loc[1]:windowEnd]); sm != nil {
+			snippet = stripTags(sm[1])
+		}
+		out = append(out, SearchResult{URL: u.String(), Title: stripTags(label), Snippet: snippet})
+	}
+	return out
+}
+
+func decodeBingURL(href string) string {
+	u, err := url.Parse(href)
+	if err != nil {
+		return href
+	}
+	enc := u.Query().Get("u")
+	if strings.HasPrefix(enc, "a1") {
+		raw := enc[2:]
+		if b, err := base64.RawURLEncoding.DecodeString(raw); err == nil && strings.HasPrefix(string(b), "http") {
+			return string(b)
+		}
+		if b, err := base64.URLEncoding.DecodeString(enc[2:]); err == nil && strings.HasPrefix(string(b), "http") {
+			return string(b)
+		}
+	}
+	return href
+}
+
+func parseBingWeb(html string, limit int) []SearchResult {
+	re := regexp.MustCompile(`(?is)<li class="b_algo"[\s\S]*?<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>([\s\S]*?)</li>`)
+	pRe := regexp.MustCompile(`(?is)<p[^>]*>(.*?)</p>`)
+	var out []SearchResult
+	seen := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(html, -1) {
+		if len(out) >= limit {
+			break
+		}
+		href := decodeBingURL(decodeHTML(m[1]))
+		u, err := url.Parse(href)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		if strings.Contains(u.Hostname(), "bing.com") || strings.Contains(u.Hostname(), "microsoft.com") {
+			continue
+		}
+		key := strings.TrimRight(u.String(), "/")
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		snippet := ""
+		if sm := pRe.FindStringSubmatch(m[3]); sm != nil {
+			snippet = stripTags(sm[1])
+		}
+		out = append(out, SearchResult{URL: u.String(), Title: stripTags(m[2]), Snippet: snippet})
+	}
+	return out
+}
+
+func searchWeb(query string, limit int, timeout time.Duration) ([]SearchResult, error) {
+	if timeout <= 0 {
+		timeout = 12 * time.Second
+	}
+	enc := url.QueryEscape(query)
+	engines := []struct {
+		name  string
+		url   string
+		parse func(string, int) []SearchResult
+		check func(string) bool
+	}{
+		{
+			name:  "ddg-html",
+			url:   "https://html.duckduckgo.com/html/?q=" + enc,
+			parse: parseDDGHTML,
+			check: func(h string) bool { return strings.Contains(h, "result__a") },
+		},
+		{
+			name:  "ddg-lite",
+			url:   "https://lite.duckduckgo.com/lite/?q=" + enc,
+			parse: parseDDGLite,
+			check: func(h string) bool { return strings.Contains(h, "result-link") },
+		},
+		{
+			name:  "bing-web",
+			url:   fmt.Sprintf("https://www.bing.com/search?setlang=en&count=%d&q=%s", maxInt(10, minInt(30, limit)), enc),
+			parse: parseBingWeb,
+			check: func(h string) bool { return strings.Contains(h, "b_algo") },
+		},
+	}
+	lastErr := "search failed"
+	for _, e := range engines {
+		_, _, html, err := fetchText(e.url, timeout, nil)
+		if err != nil || !e.check(html) {
+			if err != nil {
+				lastErr = e.name + ": " + err.Error()
+			} else {
+				lastErr = e.name + ": blocked/empty response"
+			}
+			continue
+		}
+		res := e.parse(html, limit)
+		if len(res) > 0 {
+			return res, nil
+		}
+		lastErr = e.name + ": no parseable results"
+	}
+	return nil, fmt.Errorf("%s", lastErr)
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

@@ -1,0 +1,1160 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var regexpURLStart = regexp.MustCompile(`(?i)^(https?://|www\.)`)
+var regexpHostOnly = regexp.MustCompile(`(?i)^[a-z0-9-]+(\.[a-z0-9-]+)+(/\S*)?$`)
+
+func helpText() string {
+	return bold("mail-scraper") + " v" + version + " — AI-powered personal-email lead generator (niche or website → businesses + personal emails in Go)\n\n" +
+		bold("USAGE") + `
+  mail-scraper                              Open the interactive menu (default)
+  mail-scraper --niche "bookstores in Paris"       Find businesses in a niche, scrape personal emails
+  mail-scraper --buyers --niche "coloring books" --location "Paris"
+                                                   Find businesses that could BUY/RESELL your product
+  mail-scraper --url https://bookshop.com          Scrape one business website
+  mail-scraper setup                        Configure your AI provider/API key
+  mail-scraper providers                    List all supported AI providers & their key env vars
+  mail-scraper config                       Show current configuration
+  mail-scraper menu                         Open the interactive menu
+
+` + bold("AI (optional — makes scraping smarter)") + `
+  --ai                    Enable AI assistance (auto-enabled when a key is configured).
+  --no-ai                 Disable AI even if configured.
+  --ai-key <key>          API key (or env MAIL_SCRAPER_AI_KEY / TOKENROUTER_API_KEY / OPENAI_API_KEY ...).
+  --ai-provider <name>    tokenrouter | freellm | omnirouter | 9router | omniroute | openai | anthropic
+                          gemini | openrouter | groq | mistral | deepseek | xai | together | fireworks
+                          perplexity | cerebras | sambanova | nvidia | huggingface | github | moonshot
+                          qwen | azure | ollama | lmstudio | custom
+  --ai-model <name>       Model override.
+  --ai-base <url>         Base URL override (OpenAI-compatible endpoint).
+  --no-ai-queries         Don't expand the niche query with AI.
+  --no-ai-extract         Don't ask AI to rescue/extract emails from pages.
+  --no-ai-qa              Don't ask AI to review personal-email lead quality.
+  --pitch "<text>"        What you sell — AI writes a personalized outreach draft per business.
+
+` + bold("AI AGENT MODE (autonomous deep email hunting)") + `
+  --agent                 Let the AI agent decide each step: search, deep-crawl contact/team
+                          pages, look up named people, generate + verify email patterns (verified
+                          via DNS MX / Gravatar), and keep hunting until it has personal emails.
+  --steps <n>             Max agent steps (default 14).
+
+` + bold("INPUT") + `
+  --url, -u <url>         Business website(s); comma-separated or repeated. Protocol optional.
+  --file, -f <path>       File with URLs or domains, one per line.
+  --niche, -n <query>     Search the web for businesses in this niche.
+  --buyers                Treat --niche as YOUR product: find businesses that could buy/resell it.
+  --location <place>      Location for --buyers queries (e.g. "Paris", "Lyon, France").
+  --limit <n>             Max business sites for --niche/--buyers (default 12).
+  --include-directories   Keep directory/social/article sites in niche results.
+
+` + bold("CRAWL / CONCURRENCY") + `
+  --max-pages <n>         Max pages per business (default 14).
+  --concurrency <n>       Businesses crawled in parallel (default 6; each site fetches 5 pages in parallel).
+  --no-probe              Disable common contact/about/team path probing.
+  --no-sitemap            Disable sitemap discovery.
+  --no-js                 Don't scan linked JS bundles for emails.
+  --respect-robots        Obey robots.txt disallow rules fully.
+  --delay <ms>            Delay between request batches per site (default 150).
+
+` + bold("PERSONAL EMAILS ONLY") + `
+  By default only PERSONAL emails are kept (john.smith@..., jane@...); role/business
+  mailboxes (info@, contact@, sales@, support@, hello@, noreply@ ...) are dropped.
+  --include-role          Also keep role/business mailboxes (default: dropped).
+  --keep-off-domain       Keep emails found on other domains (default: off-domain dropped).
+  --strict                Only keep emails on the business domain or free-mail providers.
+
+` + bold("VERIFICATION") + `
+  --verify                DNS MX + Gravatar check on every email.
+  --min-score <n>         Only output leads with score >= n (0-100).
+
+` + bold("OUTPUT") + `
+  --out <name>            Output basename (default "leads") in current folder.
+  --out-dir <dir>         Write output files into this folder.
+  --format <list>         csv,xlsx,json,jsonl,html,md,txt,tsv or "all" (default all).
+  --layout <type>         "lead" (one row per email) or "business" (one row per business).
+  --preset <name>         What you want in the output: full | crm | emails | outreach.
+  --fields <list>         Custom columns, e.g. "business_name,email,phone,website".
+  --timeout <sec>         Request timeout seconds (default 15).
+  --quiet                 Less console output.
+  --json                  Print JSON result to stdout.
+  -h, --help              Show help.
+  -V, --version           Show version.
+
+` + bold("EXAMPLES") + `
+  mail-scraper setup --ai-provider tokenrouter --ai-key sk-...
+  mail-scraper --niche "bookstores in Lyon" --limit 15 --verify
+  mail-scraper --buyers --niche "coloring books" --location "Paris" --verify --pitch "I publish adult coloring books"
+  mail-scraper --niche "bookstores in Paris" --layout business --preset crm --format csv,xlsx
+  mail-scraper --url bookstore.com --format csv,txt
+  mail-scraper --agent --buyers --niche "coloring books" --location "Paris" --verify
+  mail-scraper --agent --niche "bookstores in Paris" --steps 20 --verify
+`
+}
+
+var boolFlags = map[string]bool{
+	"--no-probe": true, "--no-sitemap": true, "--no-js": true, "--respect-robots": true,
+	"--verify": true, "--strict": true, "--keep-off-domain": true, "--include-role": true,
+	"--include-directories": true, "--ai": true, "--no-ai": true, "--no-ai-queries": true,
+	"--no-ai-extract": true, "--no-ai-qa": true, "--buyers": true, "--menu": true,
+	"--interactive": true, "--quiet": true, "-q": true, "--json": true,
+	"-h": true, "--help": true, "-V": true, "--version": true, "--agent": true,
+}
+
+func splitComma(v string) []string {
+	var out []string
+	for _, s := range strings.Split(v, ",") {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func looksLikeURL(s string) bool {
+	if regexpURLStart.MatchString(s) {
+		return true
+	}
+	if strings.Contains(s, " ") {
+		return false
+	}
+	return regexpHostOnly.MatchString(s)
+}
+
+func parseArgs(args []string) *Options {
+	o := defaultOptions()
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			o.Urls = append(o.Urls, args[i+1:]...)
+			break
+		}
+		key := arg
+		val := ""
+		hasVal := false
+		if strings.HasPrefix(arg, "--") && strings.Contains(arg, "=") {
+			idx := strings.Index(arg, "=")
+			key = arg[:idx]
+			val = arg[idx+1:]
+			hasVal = true
+		} else if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2 && !boolFlags[arg] {
+			short := arg[:2]
+			key = short
+			val = arg[2:]
+			hasVal = true
+		}
+		isBool := boolFlags[key]
+		if isBool {
+			if !hasVal {
+				val = ""
+			}
+		} else if !hasVal {
+			if i+1 < len(args) {
+				i++
+				val = args[i]
+			} else {
+				val = ""
+			}
+		}
+		switch key {
+		case "--url", "-u":
+			o.Urls = append(o.Urls, splitComma(val)...)
+		case "--file", "-f":
+			o.Files = append(o.Files, val)
+		case "--niche", "-n":
+			o.Niche = val
+		case "--buyers":
+			o.Buyers = true
+		case "--location", "--city":
+			o.Location = val
+		case "--limit":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				o.Limit = n
+			}
+		case "--max-pages":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				o.MaxPages = n
+			}
+		case "--no-probe":
+			o.Probe = false
+		case "--no-sitemap":
+			o.Sitemap = false
+		case "--no-js":
+			o.JS = false
+		case "--respect-robots":
+			o.RespectRobots = true
+		case "--delay":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				o.DelayMs = n
+			}
+		case "--timeout":
+			if f, err := strconv.ParseFloat(val, 64); err == nil && f >= 1 {
+				o.TimeoutSec = f
+			}
+		case "--out":
+			o.Out = val
+		case "--out-dir":
+			o.OutDir = val
+		case "--layout":
+			if strings.ToLower(val) == "business" || strings.ToLower(val) == "businesses" {
+				o.Layout = "business"
+			} else {
+				o.Layout = "lead"
+			}
+		case "--preset":
+			o.Preset = strings.ToLower(strings.TrimSpace(val))
+		case "--fields", "--columns":
+			o.Fields = splitComma(val)
+		case "--format":
+			o.Format = strings.ToLower(strings.TrimSpace(val))
+		case "--concurrency":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				o.Concurrency = n
+			}
+		case "--verify":
+			o.Verify = true
+		case "--strict":
+			o.Strict = true
+		case "--keep-off-domain":
+			o.KeepOffDomain = true
+		case "--include-role":
+			o.IncludeRole = true
+		case "--min-score":
+			if n, err := strconv.Atoi(val); err == nil {
+				if n < 0 {
+					n = 0
+				}
+				if n > 100 {
+					n = 100
+				}
+				o.MinScore = n
+			}
+		case "--include-directories":
+			o.IncludeDirectories = true
+		case "--ai":
+			o.AI = true
+		case "--no-ai":
+			o.NoAI = true
+		case "--ai-key":
+			o.AIKey = val
+		case "--ai-provider":
+			o.AIProvider = val
+		case "--ai-model":
+			o.AIModel = val
+		case "--ai-base":
+			o.AIBase = val
+		case "--no-ai-queries":
+			o.AIQueries = false
+		case "--no-ai-extract":
+			o.AIExtract = false
+		case "--no-ai-qa":
+			o.AIQa = false
+		case "--pitch":
+			o.Pitch = val
+		case "--agent":
+			o.Agent = true
+		case "--steps", "--agent-steps":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				if n > 40 {
+					n = 40
+				}
+				o.AgentSteps = n
+			}
+		case "--name":
+			o.Names = append(o.Names, splitComma(val)...)
+		case "--names":
+			o.NameFiles = append(o.NameFiles, val)
+		case "--domain":
+			o.Domain = val
+		case "--menu", "--interactive":
+			o.Menu = true
+		case "--quiet", "-q":
+			o.Quiet = true
+		case "--json":
+			o.PrintJSON = true
+		case "--help", "-h":
+			o.Help = true
+		case "--version", "-V":
+			o.Version = true
+		default:
+			if !strings.HasPrefix(arg, "-") {
+				if looksLikeURL(arg) {
+					o.Urls = append(o.Urls, arg)
+				} else if o.Niche == "" {
+					o.Niche = arg
+				} else {
+					o.Names = append(o.Names, arg)
+				}
+			}
+		}
+	}
+	return o
+}
+
+func printBusiness(b *Business) {
+	tel := ""
+	if b.Phone != "" {
+		tel = "  " + dim("tel:") + " " + b.Phone
+	}
+	fmt.Printf("\n  %s %s%s\n", bold(firstNonEmpty(b.Name, b.Site)), dim("("+b.Site+")"), tel)
+	if b.Address != "" {
+		fmt.Printf("    %s %s\n", dim("addr:"), b.Address)
+	}
+	if b.Email != "" {
+		ver := ""
+		if b.Verified {
+			ver = " " + green("verified")
+		}
+		fmt.Printf("    %s %s  %s%s\n", green("✉"), bold(b.Email), dim(fmt.Sprintf("score %d", b.Score)), ver)
+	}
+	for i, l := range b.Leads {
+		if i == 0 {
+			continue
+		}
+		name := ""
+		if l.PersonName != "" {
+			name = l.PersonName + " — "
+		}
+		role := ""
+		if l.PersonRole != "" {
+			role = " " + dim("("+l.PersonRole+")")
+		}
+		v := ""
+		if l.Verified != nil && *l.Verified {
+			v = " " + green("✓")
+		}
+		fmt.Printf("    · %s%s%s%s\n", name, l.Email, role, v)
+	}
+	if len(b.Socials) > 0 {
+		var parts []string
+		for _, k := range []string{"linkedin", "facebook", "instagram", "x", "youtube"} {
+			if u := b.Socials[k]; u != "" {
+				parts = append(parts, k+": "+u)
+			}
+		}
+		if len(parts) > 0 {
+			fmt.Printf("    %s\n", dim(strings.Join(parts, "  ")))
+		}
+	}
+	if b.Outreach != nil {
+		fmt.Printf("    %s %s\n", magenta("✎ outreach:"), bold(b.Outreach.Subject))
+	}
+}
+
+func runOptions(o *Options) {
+	cwd, _ := os.Getwd()
+	timeout := time.Duration(o.TimeoutSec * float64(time.Second))
+	logf := func(format string, a ...any) {
+		if !o.Quiet {
+			fmt.Printf(format, a...)
+		}
+	}
+
+	for _, f := range o.Files {
+		b, err := os.ReadFile(filepath.Join(cwd, f))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, red("Cannot read URL file "+f+": "+err.Error()))
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			s := strings.TrimSpace(line)
+			if s == "" || strings.HasPrefix(s, "#") {
+				continue
+			}
+			o.Urls = append(o.Urls, s)
+		}
+	}
+	for _, f := range o.NameFiles {
+		b, err := os.ReadFile(filepath.Join(cwd, f))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, red("Cannot read names file "+f+": "+err.Error()))
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			s := strings.TrimSpace(line)
+			if s == "" || strings.HasPrefix(s, "#") {
+				continue
+			}
+			o.Names = append(o.Names, s)
+		}
+	}
+
+	ai := resolveAIConfig(o)
+	if ai.Enabled {
+		logf("%s %s %s\n", magenta("AI"), dim(describeAI(ai)), dim(fmt.Sprintf("(queries: %v, extract: %v, qa: %v)", o.AIQueries, o.AIExtract, o.AIQa)))
+	}
+	if o.Pitch != "" && !ai.Enabled {
+		logf("%s\n", yellow("Note: --pitch requires AI — run \"mail-scraper setup\" to add an API key."))
+	}
+	if len(o.Urls) == 0 && o.Niche == "" && len(o.Names) == 0 && o.Domain == "" {
+		fmt.Println(helpText())
+		return
+	}
+
+	seeds := append([]string{}, o.Urls...)
+	emailsByAddr := map[string]*Lead{}
+	businesses := map[string]*Business{}
+	var failures []SiteFailure
+	var dataMu sync.Mutex
+	var failMu sync.Mutex
+
+	if o.Agent && !ai.Enabled {
+		logf("%s\n", yellow("Note: --agent requires AI — run \"mail-scraper setup\" to add an API key. Running standard pipeline."))
+	}
+	if o.Agent && ai.Enabled {
+		logf("%s %s\n", cyan("Agent"), dim("autonomous AI email hunting — the agent chooses search/crawl/deep-lookup steps"))
+		seeds, emailsByAddr, businesses, failures = runAgentMode(o, ai)
+	} else {
+	if o.Niche != "" {
+		if o.Buyers {
+			logf("%s — finding businesses that could buy/resell %s%s ...\n", cyan("Buyer mode"), bold(o.Niche), locPart(o.Location))
+		} else {
+			logf("%s for: %s ...\n", cyan("Searching businesses"), bold(o.Niche))
+		}
+		var queries []string
+		if o.Buyers {
+			if ai.Enabled && o.AIQueries {
+				logf("  %s thinking of buyer business types & queries ...\n", magenta("AI"))
+				queries = expandBuyerQueries(o.Niche, o.Location, ai)
+			} else {
+				queries = buyerHeuristicQueries(o.Niche, o.Location)
+			}
+		} else {
+			queries = []string{o.Niche}
+			if ai.Enabled && o.AIQueries {
+				logf("  %s expanding search queries ...\n", magenta("AI"))
+				queries = expandNicheQueries(o.Niche, ai)
+			}
+		}
+		for _, q := range queries {
+			logf("  %s %s\n", dim("query:"), q)
+		}
+		var mu sync.Mutex
+		var collected []SearchResult
+		searchLimit := maxInt(o.Limit, 10)
+		mapPool(queries, 3, func(q string) {
+			if len(queries) > 1 {
+				time.Sleep(150 * time.Millisecond)
+			}
+			res, err := searchWeb(q, searchLimit, timeout)
+			if err != nil {
+				mu.Lock()
+				logf("%s\n", dim(fmt.Sprintf("  search %q failed: %s", q, err.Error())))
+				mu.Unlock()
+				return
+			}
+			mu.Lock()
+			collected = append(collected, res...)
+			mu.Unlock()
+		})
+		kept := 0
+		skippedDirs := 0
+		seenHosts := map[string]bool{}
+		seenURLs := map[string]bool{}
+		for _, r := range collected {
+			if kept >= o.Limit {
+				break
+			}
+			if !o.IncludeDirectories && isNonBusinessResult(r) {
+				skippedDirs++
+				continue
+			}
+			key := strings.TrimRight(r.URL, "/")
+			if seenURLs[key] {
+				continue
+			}
+			seenURLs[key] = true
+			h := hostKey(r.URL)
+			if h == "" || seenHosts[h] {
+				continue
+			}
+			seenHosts[h] = true
+			kept++
+			title := ""
+			if r.Title != "" {
+				title = "  " + dim("("+truncateRunes(r.Title, 70)+")")
+			}
+			logf("  %s %s%s\n", dim("-"), r.URL, title)
+			seeds = append(seeds, r.URL)
+		}
+		if skippedDirs > 0 {
+			logf("%s\n", dim(fmt.Sprintf("  (filtered out %d directory/social/article result(s))", skippedDirs)))
+		}
+		if kept == 0 {
+			logf("%s\n", yellow("  No business websites found; try a more specific niche query."))
+		}
+	}
+
+	// dedupe seeds
+	seedMap := map[string]string{}
+	var seedOrder []string
+	for _, s := range seeds {
+		u, err := normalizeSeed(s)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, red("Skipping invalid URL: "+s+" ("+err.Error()+")"))
+			continue
+		}
+		key := u.Scheme + "://" + u.Host + strings.TrimRight(u.Path, "/")
+		if _, ok := seedMap[key]; !ok {
+			seedMap[key] = u.String()
+			seedOrder = append(seedOrder, u.String())
+		}
+	}
+	seeds = seedOrder
+
+	crawlOpts := CrawlOpts{
+		Timeout:       timeout,
+		MaxPages:      o.MaxPages,
+		DelayMs:       o.DelayMs,
+		Concurrency:   5,
+		Probe:         o.Probe,
+		Sitemap:       o.Sitemap,
+		JS:            o.JS,
+		RespectRobots: o.RespectRobots,
+	}
+
+	addLeadEmail := func(email, host, sourceURL string, aiExtracted bool) (isNew bool, info EmailInfo) {
+		email = strings.ToLower(strings.TrimSpace(email))
+		if !isValidEmail(email) {
+			return false, EmailInfo{}
+		}
+		info = classifyEmail(email)
+		dataMu.Lock()
+		defer dataMu.Unlock()
+		if existing, ok := emailsByAddr[email]; ok {
+			if sourceURL != "" && !containsString(existing.Sources, sourceURL) {
+				existing.Sources = append(existing.Sources, sourceURL)
+			}
+			return false, info
+		}
+		l := &Lead{
+			Email:        email,
+			Local:        info.Local,
+			Domain:       info.Domain,
+			Kind:         info.Kind,
+			IsRole:       info.IsRole,
+			IsPersonal:   info.IsPersonal,
+			IsFreeMail:   info.IsFreeMail,
+			Confidence:   info.Confidence,
+			Site:         host,
+			AIExtracted:  aiExtracted,
+			PatternGuess: false,
+		}
+		if sourceURL != "" {
+			l.Sources = append(l.Sources, sourceURL)
+		}
+		emailsByAddr[email] = l
+		return true, info
+	}
+
+	if len(seeds) > 0 {
+		logf("\n%s %d business website(s) (max %d pages each, concurrency %d) ...\n", cyan("Crawling"), len(seeds), o.MaxPages, o.Concurrency)
+		mapPool(seeds, o.Concurrency, func(seed string) {
+			host := hostKey(seed)
+			site, err := crawlSite(seed, crawlOpts)
+			if err != nil {
+				failMu.Lock()
+				failures = append(failures, SiteFailure{Seed: seed, Error: err.Error()})
+				failMu.Unlock()
+				logf("  %s %s\n", red("["+host+"] error:"), err.Error())
+				return
+			}
+			biz := &Business{Site: host, Socials: map[string]string{}}
+			for _, page := range site.Pages {
+				info := extractBusinessInfo(page.HTML)
+				mergeBusinessInfo(biz, info)
+			}
+
+			siteEmails := 0
+			sitePersonal := 0
+			for _, page := range site.Pages {
+				emails := extractEmailsFromHTML(page.HTML)
+				for _, email := range emails {
+					if o.Strict {
+						dom := email[strings.LastIndex(email, "@")+1:]
+						match := dom == host || strings.HasSuffix(dom, "."+host) || strings.HasSuffix(host, "."+dom)
+						if !match && !freeMailDomains[dom] {
+							continue
+						}
+					}
+					isNew, info := addLeadEmail(email, host, page.URL, false)
+					if isNew {
+						siteEmails++
+						if info.Kind == "personal" {
+							sitePersonal++
+						}
+					}
+				}
+				for _, pc := range extractPersonCandidates(page.HTML) {
+					if pc.Email == "" {
+						continue
+					}
+					dataMu.Lock()
+					lead := emailsByAddr[pc.Email]
+					if lead != nil {
+						if pc.Name != "" && lead.PersonName == "" {
+							lead.PersonName = pc.Name
+						}
+						if pc.Role != "" && lead.PersonRole == "" {
+							lead.PersonRole = pc.Role
+						}
+						if pc.Label != "" && !strings.Contains(pc.Label, "@") && len(pc.Label) < 60 && lead.PersonName == "" {
+							label := strings.TrimSpace(pc.Label)
+							comma := strings.Index(label, ",")
+							namePart := label
+							rolePart := ""
+							if comma > 0 {
+								namePart = strings.TrimSpace(label[:comma])
+								rolePart = strings.TrimSpace(label[comma+1:])
+							}
+							if nameLabelRe.MatchString(namePart) {
+								lead.PersonName = namePart
+								if rolePart != "" && lead.PersonRole == "" {
+									lead.PersonRole = rolePart
+								}
+							} else if lead.PersonRole == "" && label != "" {
+								lead.PersonRole = label
+							}
+						}
+					}
+					dataMu.Unlock()
+				}
+			}
+
+			if ai.Enabled && o.AIExtract && (siteEmails == 0 || biz.Name == "") {
+				dataMu.Lock()
+				var existing []string
+				for _, l := range emailsByAddr {
+					if l.Site == host {
+						existing = append(existing, l.Email)
+					}
+				}
+				dataMu.Unlock()
+				analysis, aerr := aiAnalyzeSite(host, site.Pages, existing, ai)
+				if aerr == nil && analysis != nil {
+					if analysis.Company != "" && biz.Name == "" {
+						biz.Name = truncateRunes(analysis.Company, 120)
+					}
+					if analysis.Description != "" && biz.Description == "" {
+						biz.Description = truncateRunes(analysis.Description, 240)
+					}
+					if analysis.Category != "" && biz.Category == "" {
+						biz.Category = truncateRunes(analysis.Category, 60)
+					}
+					if analysis.Phone != "" && biz.Phone == "" {
+						biz.Phone = analysis.Phone
+					}
+					if analysis.Address != "" && biz.Address == "" {
+						biz.Address = analysis.Address
+					}
+					src := seed
+					if len(site.Pages) > 0 {
+						src = site.Pages[0].URL
+					}
+					rescued := 0
+					for _, ae := range analysis.Emails {
+						em := strings.ToLower(strings.TrimSpace(ae.Email))
+						if !isValidEmail(em) {
+							continue
+						}
+						isNew, info := addLeadEmail(em, host, src, true)
+						if isNew {
+							rescued++
+							siteEmails++
+							if info.Kind == "personal" {
+								sitePersonal++
+							}
+							dataMu.Lock()
+							if l := emailsByAddr[em]; l != nil {
+								if ae.Name != "" {
+									l.PersonName = ae.Name
+								}
+								if ae.Role != "" {
+									l.PersonRole = ae.Role
+								}
+								if !containsString(l.Context, "AI-extracted from page text") {
+									l.Context = append(l.Context, "AI-extracted from page text")
+								}
+							}
+							dataMu.Unlock()
+						}
+					}
+					if rescued > 0 {
+						logf("  %s %s\n", magenta("AI"), dim(fmt.Sprintf("[%s] rescued %d email(s)", host, rescued)))
+					}
+				}
+			}
+
+			dataMu.Lock()
+			businesses[host] = biz
+			dataMu.Unlock()
+			logf("  %s %s — %d page(s), %s email(s) (%d personal)\n", dim("["+host+"]"), bold(firstNonEmpty(biz.Name, host)), site.PagesFetched, bold(fmt.Sprintf("%d", siteEmails)), sitePersonal)
+		})
+	}
+
+	// Optional name-based lookups
+	if len(o.Names) > 0 {
+		domain := o.Domain
+		if domain == "" && len(seeds) > 0 {
+			domain = hostKey(seeds[0])
+		}
+		logf("\n%s %d person(s) ...\n", cyan("Name search"), len(o.Names))
+		for _, name := range o.Names {
+			var qs []string
+			if domain != "" {
+				qs = []string{fmt.Sprintf("\"%s\" \"%s\"", name, domain), fmt.Sprintf("\"%s\" email OR contact \"%s\"", name, domain)}
+			} else {
+				qs = []string{fmt.Sprintf("\"%s\" email OR contact", name)}
+			}
+			for _, q := range qs {
+				res, err := searchWeb(q, 8, timeout)
+				if err != nil {
+					continue
+				}
+				for _, r := range res {
+					blob := r.Title + " " + r.Snippet + " " + r.URL
+					for _, email := range extractEmailsFromText(blob) {
+						host := domain
+						if host == "" {
+							host = email[strings.LastIndex(email, "@")+1:]
+						}
+						addLeadEmail(email, host, r.URL, false)
+						dataMu.Lock()
+						if l := emailsByAddr[email]; l != nil && l.PersonName == "" {
+							l.PersonName = name
+						}
+						dataMu.Unlock()
+					}
+				}
+			}
+		}
+	}
+	}
+
+	// Collect leads
+	dataMu.Lock()
+	leads := make([]*Lead, 0, len(emailsByAddr))
+	for _, l := range emailsByAddr {
+		leads = append(leads, l)
+	}
+	dataMu.Unlock()
+
+	// PERSONAL-ONLY filter (default)
+	if !o.IncludeRole {
+		filtered := leads[:0]
+		for _, l := range leads {
+			if l.Kind == "personal" {
+				filtered = append(filtered, l)
+			}
+		}
+		leads = filtered
+	}
+	if !o.KeepOffDomain {
+		filtered := leads[:0]
+		for _, l := range leads {
+			if l.Site == "" || l.IsFreeMail {
+				filtered = append(filtered, l)
+				continue
+			}
+			dom := l.Domain
+			site := l.Site
+			if dom == site || strings.HasSuffix(dom, "."+site) || strings.HasSuffix(site, "."+dom) {
+				filtered = append(filtered, l)
+			}
+		}
+		leads = filtered
+	}
+
+	// Verification
+	if o.Verify && len(leads) > 0 {
+		logf("\n%s %d email(s) ...\n", cyan("Verifying"), len(leads))
+		mapPool(leads, minInt(8, maxInt(2, o.Concurrency*2)), func(l *Lead) {
+			res := verifyEmail(l.Email, minDuration(timeout, 6*time.Second))
+			mx := res.MXValid
+			ver := res.Verified
+			l.MXValid = &mx
+			l.Verified = &ver
+			l.Gravatar = res.Gravatar
+		})
+	}
+
+	// AI lead review (personal emails only)
+	if ai.Enabled && o.AIQa && len(leads) > 0 {
+		logf("\n%s reviewing %d lead(s) ...\n", magenta("AI"), len(leads))
+		const batchSize = 20
+		var kept []*Lead
+		dropped := 0
+		reviewFailed := false
+		for start := 0; start < len(leads); start += batchSize {
+			end := start + batchSize
+			if end > len(leads) {
+				end = len(leads)
+			}
+			batch := leads[start:end]
+			review := aiReviewLeads(batch, ai)
+			if review == nil {
+				reviewFailed = true
+				kept = append(kept, batch...)
+				continue
+			}
+			for _, l := range batch {
+				rev, ok := review[strings.ToLower(l.Email)]
+				if !ok {
+					kept = append(kept, l)
+					continue
+				}
+				verdict := strings.ToLower(strings.TrimSpace(rev.Verdict))
+				if verdict == "client" {
+					verdict = "personal"
+				}
+				if verdict == "business" || verdict == "generic" {
+					verdict = "role"
+				}
+				l.AIVerdict = verdict
+				cf := rev.Confidence
+				l.AIConfidence = &cf
+				l.AIReason = rev.Reason
+				if rev.Name != "" && l.PersonName == "" {
+					l.PersonName = rev.Name
+				}
+				if rev.Role != "" && l.PersonRole == "" {
+					l.PersonRole = rev.Role
+				}
+				if verdict == "personal" {
+					kept = append(kept, l)
+				} else {
+					dropped++
+				}
+			}
+		}
+		if dropped > 0 {
+			logf("  %s dropped %d non-personal/junk lead(s)\n", magenta("AI"), dropped)
+		}
+		if reviewFailed {
+			logf("%s\n", yellow("  AI review failed for some batches — keeping leads as-is"))
+		}
+		leads = kept
+	}
+
+	// Score + sort
+	for _, l := range leads {
+		l.Score = formatLeadScore(l)
+	}
+	if o.MinScore > 0 {
+		filtered := leads[:0]
+		for _, l := range leads {
+			if l.Score >= o.MinScore {
+				filtered = append(filtered, l)
+			}
+		}
+		leads = filtered
+	}
+	sort.Slice(leads, func(i, j int) bool {
+		if leads[i].Score != leads[j].Score {
+			return leads[i].Score > leads[j].Score
+		}
+		return leads[i].Email < leads[j].Email
+	})
+
+	// Group businesses
+	bySite := map[string][]*Lead{}
+	for _, l := range leads {
+		site := l.Site
+		if site == "" {
+			site = l.Domain
+		}
+		bySite[site] = append(bySite[site], l)
+	}
+	var bizList []*Business
+	for site, siteLeads := range bySite {
+		sort.Slice(siteLeads, func(i, j int) bool {
+			if siteLeads[i].Score != siteLeads[j].Score {
+				return siteLeads[i].Score > siteLeads[j].Score
+			}
+			return siteLeads[i].Email < siteLeads[j].Email
+		})
+		b := &Business{Site: site, Socials: map[string]string{}}
+		if meta, ok := businesses[site]; ok && meta != nil {
+			b.Name = meta.Name
+			b.Description = meta.Description
+			b.Category = meta.Category
+			b.Phone = meta.Phone
+			b.Address = meta.Address
+			b.City = meta.City
+			b.Country = meta.Country
+			if meta.Socials != nil {
+				b.Socials = meta.Socials
+			}
+		}
+		b.Leads = siteLeads
+		b.Score = siteLeads[0].Score
+		b.Email = siteLeads[0].Email
+		if siteLeads[0].Verified != nil && *siteLeads[0].Verified {
+			b.Verified = true
+		}
+		bizList = append(bizList, b)
+	}
+	sort.Slice(bizList, func(i, j int) bool {
+		if bizList[i].Score != bizList[j].Score {
+			return bizList[i].Score > bizList[j].Score
+		}
+		return bizList[i].Site < bizList[j].Site
+	})
+
+	// Outreach drafts
+	if ai.Enabled && o.Pitch != "" && len(bizList) > 0 {
+		n := minInt(20, len(bizList))
+		logf("\n%s writing outreach drafts for %d business(es) ...\n", magenta("AI"), n)
+		var okCount int32
+		top := bizList[:n]
+		mapPool(top, 3, func(b *Business) {
+			draft := aiOutreach(b, o.Pitch, ai)
+			if draft != nil {
+				b.Outreach = draft
+				atomic.AddInt32(&okCount, 1)
+			}
+		})
+		logf("  %s %d outreach draft(s) ready\n", magenta("AI"), okCount)
+	}
+
+	if !o.PrintJSON {
+		fmt.Printf("\n%s  %s\n", bold("══ LEADS ══"), dim(fmt.Sprintf("%d personal email(s) across %d business(es)", len(leads), len(bizList))))
+		maxShow := 30
+		if len(bizList) < maxShow {
+			maxShow = len(bizList)
+		}
+		for _, b := range bizList[:maxShow] {
+			printBusiness(b)
+		}
+		if len(bizList) > maxShow {
+			fmt.Println(dim(fmt.Sprintf("\n  … and %d more businesses", len(bizList)-maxShow)))
+		}
+		if len(bizList) == 0 {
+			fmt.Println(yellow("\n  No personal-email leads found."))
+		}
+		if len(failures) > 0 {
+			fmt.Println("\n" + red("Failed sites:"))
+			for _, f := range failures {
+				fmt.Printf("  %s — %s\n", f.Seed, f.Error)
+			}
+		}
+	}
+
+	// Write outputs
+	outDir := cwd
+	if o.OutDir != "" {
+		if filepath.IsAbs(o.OutDir) {
+			outDir = o.OutDir
+		} else {
+			outDir = filepath.Join(cwd, o.OutDir)
+		}
+	}
+	_ = os.MkdirAll(outDir, 0o755)
+	outBase := filepath.Join(outDir, o.Out)
+
+	var formats []string
+	if strings.ToLower(o.Format) == "all" {
+		formats = append(formats, allFormats...)
+	} else {
+		for _, f := range strings.Split(o.Format, ",") {
+			f = strings.ToLower(strings.TrimSpace(f))
+			if f == "" {
+				continue
+			}
+			if supportedFormats[f] {
+				formats = append(formats, f)
+			} else if !o.Quiet {
+				fmt.Printf("%s\n", yellow("Unknown format ignored: "+f))
+			}
+		}
+	}
+
+	genAt := time.Now().UTC().Format(time.RFC3339)
+	leadRecs := leadRecords(leads, bizList)
+	bizRecs := businessRecords(bizList)
+	var bizPayload []map[string]any
+	for i, b := range bizList {
+		var rec map[string]any
+		if i < len(bizRecs) {
+			rec = bizRecs[i]
+		} else {
+			rec = map[string]any{}
+		}
+		rec["socials"] = b.Socials
+		if b.Outreach != nil {
+			rec["outreach"] = map[string]any{"subject": b.Outreach.Subject, "body": b.Outreach.Body}
+		} else {
+			delete(rec, "outreach")
+		}
+		bizPayload = append(bizPayload, rec)
+	}
+	failPayload := make([]map[string]any, 0, len(failures))
+	for _, f := range failures {
+		failPayload = append(failPayload, map[string]any{"seed": f.Seed, "error": f.Error})
+	}
+	queryMap := map[string]any{
+		"niche":    nilIfEmpty(o.Niche),
+		"urls":     seeds,
+		"names":    o.Names,
+		"domain":   nilIfEmpty(o.Domain),
+	}
+	if o.Buyers {
+		queryMap["buyers"] = true
+	}
+	if o.Location != "" {
+		queryMap["location"] = o.Location
+	}
+	payload := map[string]any{
+		"generated_at": genAt,
+		"version":      version,
+		"query":        queryMap,
+		"stats":        map[string]any{"businesses": len(bizList), "emails": len(leads)},
+		"businesses":   bizPayload,
+		"leads":        leadRecs,
+		"failures":     failPayload,
+	}
+
+	reportTitle := ""
+	if o.Niche != "" {
+		if o.Buyers {
+			reportTitle = fmt.Sprintf("Buyers for %q%s", o.Niche, locPart(o.Location))
+		} else {
+			reportTitle = "Niche: " + o.Niche
+		}
+	} else if len(seeds) > 0 {
+		show := seeds
+		if len(show) > 6 {
+			show = show[:6]
+		}
+		reportTitle = strings.Join(show, " · ")
+		if len(seeds) > 6 {
+			reportTitle += " …"
+		}
+	}
+
+	var written []string
+	var columns []string
+	if len(formats) > 0 {
+		var werr error
+		written, columns, werr = writeOutputs(WriteOpts{
+			OutBase: outBase,
+			Formats: formats,
+			Layout:  o.Layout,
+			Preset:  o.Preset,
+			Fields:  o.Fields,
+			Leads:   leads,
+			BizList: bizList,
+			Payload: payload,
+			Title:   reportTitle,
+			GenAt:   genAt,
+		})
+		if werr != nil {
+			fmt.Fprintln(os.Stderr, red("Output error: "+werr.Error()))
+		}
+	}
+	if !o.Quiet && len(formats) > 0 {
+		presetLabel := "preset=" + o.Preset
+		if len(o.Fields) > 0 {
+			presetLabel = "custom fields"
+		}
+		fmt.Printf("\n%s\n", dim(fmt.Sprintf("Output: layout=%s, %s", o.Layout, presetLabel)))
+		fmt.Println(dim("Columns: " + strings.Join(columns, ", ")))
+	}
+	if o.PrintJSON {
+		b, _ := json.MarshalIndent(payload, "", "  ")
+		fmt.Println(string(b))
+	} else if len(written) > 0 {
+		fmt.Printf("\n%s\n", green("Wrote:"))
+		for _, w := range written {
+			fmt.Println("  " + w)
+		}
+	}
+}
+
+func locPart(loc string) string {
+	if loc == "" {
+		return ""
+	}
+	return " in " + bold(loc)
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func main() {
+	args := os.Args[1:]
+	if len(args) > 0 {
+		first := strings.ToLower(args[0])
+		switch first {
+		case "providers", "keys":
+			o := parseArgs(args[1:])
+			printBanner("")
+			printProviders(resolveAIConfig(o))
+			return
+		case "config":
+			o := parseArgs(args[1:])
+			printBanner("")
+			printConfigStatus(loadConfig(), resolveAIConfig(o))
+			return
+		case "setup":
+			o := parseArgs(args[1:])
+			printBanner("AI setup")
+			if err := setupWizard(o); err != nil {
+				fmt.Println(red("Fatal: " + err.Error()))
+				os.Exit(1)
+			}
+			return
+		case "menu", "interactive", "ui":
+			interactiveMenu()
+			return
+		}
+	}
+	if len(args) == 0 {
+		if isTerminal(os.Stdin) && isTerminal(os.Stdout) {
+			interactiveMenu()
+			return
+		}
+		fmt.Println(helpText())
+		return
+	}
+	o := parseArgs(args)
+	if o.Help {
+		fmt.Println(helpText())
+		return
+	}
+	if o.Version {
+		fmt.Println(version)
+		return
+	}
+	if o.Menu {
+		interactiveMenu()
+		return
+	}
+	runOptions(o)
+}

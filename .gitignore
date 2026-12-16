@@ -1,0 +1,12 @@
+# Build artifacts
+mail-scraper.exe
+mail-scraper
+*.test
+*.out
+
+# Generated lead exports
+leads.*
+lead.*
+
+# Local machine state
+.commandcode/
