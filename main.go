@@ -33,8 +33,6 @@ func helpText() string {
   leadforge doctor                       Check local configuration and AI connectivity
   leadforge menu                         Open the interactive menu
 
-  The legacy "mail-scraper" command remains supported as a compatibility alias.
-
 ` + bold("AI (optional — makes scraping smarter)") + `
   --ai                    Enable AI assistance (auto-enabled when a key is configured).
   --no-ai                 Disable AI even if configured.

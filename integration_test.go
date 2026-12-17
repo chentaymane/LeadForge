@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	testBin = filepath.Join(tmp, "mail-scraper-test.exe")
+	testBin = filepath.Join(tmp, "leadforge-test.exe")
 	cmd := exec.Command("go", "build", "-o", testBin, ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fmt.Println(string(out))
@@ -237,7 +237,7 @@ func TestAISetupAndRescue(t *testing.T) {
 
 	// setup saves config in temp config dir
 	cfgDir := t.TempDir()
-	env := []string{"MAIL_SCRAPER_CONFIG_DIR=" + cfgDir}
+	env := []string{"LEADFORGE_CONFIG_DIR=" + cfgDir}
 	out, err := runCLI(t, env, "setup", "--ai-provider", "custom", "--ai-base", aiServer.URL+"/v1", "--ai-model", "mock-1", "--ai-key", "test-key")
 	if err != nil {
 		t.Fatalf("setup failed: %v\n%s", err, out)

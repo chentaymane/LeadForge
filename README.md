@@ -43,9 +43,20 @@ LeadForge only exports discovered or tool-verified data. The AI model can choose
 
 ## Install / build
 
+Install the latest version with Go:
+
 ```bash
-go build -trimpath -o "$env:APPDATA\npm\leadforge.exe" .
+go install github.com/chentaymane/LeadForge@latest
+leadforge --version
 ```
+
+Build a local binary:
+
+```bash
+go build -trimpath -o leadforge .
+```
+
+On PowerShell, use `go build -trimpath -o leadforge.exe .`.
 
 The primary command is `leadforge`. The legacy `mail-scraper` command and config directory remain supported for existing users.
 

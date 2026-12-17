@@ -19,10 +19,9 @@ import (
 )
 
 const (
-	version       = "6.0.0"
-	appName       = "LeadForge"
-	appCommand    = "leadforge"
-	legacyCommand = "mail-scraper"
+	version    = "6.0.0"
+	appName    = "LeadForge"
+	appCommand = "leadforge"
 )
 
 const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
