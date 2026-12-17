@@ -58,6 +58,18 @@ go build -trimpath -o leadforge .
 
 On PowerShell, use `go build -trimpath -o leadforge.exe .`.
 
+### Windows Git Bash
+
+After `go install`, restart Git Bash or refresh its command lookup:
+
+```bash
+export PATH="$PATH:/c/Users/$USERNAME/go/bin"
+hash -r
+leadforge --version
+```
+
+If your shell still requires the Windows extension, run `leadforge.exe --version`.
+
 The primary command is `leadforge`. The legacy `mail-scraper` command and config directory remain supported for existing users.
 
 ## Quick start
