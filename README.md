@@ -1,4 +1,19 @@
-# LeadForge (Go)
+<div align="center">
+  <img src="assets/leadforge-logo.png" alt="LeadForge logo" width="160">
+  <h1>LeadForge</h1>
+  <p><strong>Open-source AI lead discovery and outreach toolkit for Go.</strong></p>
+  <p>Find real businesses, discover relevant personal contacts, and export clean, reviewable lead data from the command line.</p>
+  <p>
+    <a href="https://github.com/chentaymane/LeadForge/actions/workflows/ci.yml"><img src="https://github.com/chentaymane/LeadForge/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6366f1.svg" alt="MIT license"></a>
+    <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.25%2B-00ADD8.svg" alt="Go version"></a>
+    <a href="https://github.com/chentaymane/LeadForge/stargazers"><img src="https://img.shields.io/github/stars/chentaymane/LeadForge?style=flat&color=f59e0b" alt="GitHub stars"></a>
+  </p>
+</div>
+
+<p align="center">
+  <img src="assets/leadforge-hero.png" alt="LeadForge abstract forge and network illustration" width="100%">
+</p>
 
 LeadForge is an open-source **AI lead discovery and outreach toolkit**, written entirely in Go (standard library only, zero dependencies).
 Give it a niche or a website and it finds real businesses, extracts **personal email addresses** of people (owners, founders, staff — not `info@`/`contact@` mailboxes), and outputs leads in CSV, Excel, JSON and more.
@@ -6,6 +21,25 @@ Give it a niche or a website and it finds real businesses, extracts **personal e
 High-concurrency by design: multiple sites are crawled in parallel (goroutines), pages within each site are fetched concurrently, search queries run in parallel, email verification and AI calls use worker pools.
 
 LeadForge is designed as a local-first, provider-agnostic toolkit. It does not require a hosted account, database, browser automation runtime, or JavaScript dependency. Use a local Ollama/LM Studio model, a supported API, or any OpenAI-compatible gateway.
+
+## Why LeadForge?
+
+| Capability | What you get |
+| --- | --- |
+| Local-first | Run from a terminal with local files and optional local AI models. |
+| Provider-agnostic | Use Ollama, LM Studio, Anthropic, OpenAI-compatible gateways, or the built-in provider presets. |
+| Agent-ready | Let an AI agent choose focused search, crawl, person lookup, pattern, and verification steps. |
+| Safe by design | Personal-email filtering, domain controls, bounded crawling, retries, robots support, and no outbound email sending. |
+| Automation-friendly | Deterministic exports, clean `--json` output, CSV/XLSX/JSONL/HTML/Markdown/TXT, and CI coverage. |
+
+## Core workflow
+
+```text
+query or URLs → search → bounded concurrent crawl → extraction + verification → AI review → scored exports
+                                      ↘ autonomous agent tools ↗
+```
+
+LeadForge only exports discovered or tool-verified data. The AI model can choose actions in agent mode, but it cannot directly invent an email into the result set.
 
 ## Install / build
 
