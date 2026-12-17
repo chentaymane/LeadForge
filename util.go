@@ -18,11 +18,37 @@ import (
 	"time"
 )
 
-const version = "5.0.0"
+const (
+	version       = "6.0.0"
+	appName       = "LeadForge"
+	appCommand    = "leadforge"
+	legacyCommand = "mail-scraper"
+)
 
 const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-var httpClient = &http.Client{Timeout: 0}
+var schemeRe = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.\-]*://`)
+
+// runContext is replaced by main with a Ctrl+C-aware context. Keeping the
+// default as Background makes package-level tests and embedded use safe.
+var runContext = context.Background()
+
+// One shared client keeps connections warm across crawls, verification checks,
+// search requests, and AI calls. The default transport only keeps two idle
+// connections per host, which becomes a bottleneck when a site exposes several
+// contact/team pages. Per-request contexts still own the actual timeout.
+var httpClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          128,
+		MaxIdleConnsPerHost:   32,
+		MaxConnsPerHost:       48,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	},
+}
 
 func isTextContentType(ct string) bool {
 	if ct == "" {
@@ -42,7 +68,7 @@ func fetchText(rawurl string, timeout time.Duration, headers map[string]string) 
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(runContext, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
 	if err != nil {
@@ -92,7 +118,7 @@ func httpPostJSON(rawurl string, headers map[string]string, payload any, timeout
 	if err != nil {
 		return 0, "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(runContext, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawurl, bytes.NewReader(data))
 	if err != nil {
@@ -127,7 +153,7 @@ func normalizeSeed(input string) (*url.URL, error) {
 	if s == "" {
 		return nil, fmt.Errorf("empty URL")
 	}
-	if !regexp.MustCompile(`(?i)^[a-z][a-z0-9+.\-]*://`).MatchString(s) {
+	if !schemeRe.MatchString(s) {
 		s = "https://" + s
 	}
 	u, err := url.Parse(s)
@@ -166,6 +192,24 @@ func sleepMs(ms int) {
 	if ms > 0 {
 		time.Sleep(time.Duration(ms) * time.Millisecond)
 	}
+}
+
+func waitContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func isCancelled() bool {
+	return runContext.Err() != nil
 }
 
 func firstNonEmpty(vals ...string) string {

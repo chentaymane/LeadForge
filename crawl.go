@@ -264,18 +264,10 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 	pages := []Page{}
 	requestsMade := 0
 	skipped := 0
+	fetchedPages := 0
 	maxRequests := opts.MaxPages*4 + 60
-	countFetched := func() int {
-		n := 0
-		for _, p := range pages {
-			if !p.IsAsset {
-				n++
-			}
-		}
-		return n
-	}
 
-	for len(queue) > 0 && requestsMade < maxRequests && countFetched() < opts.MaxPages {
+	for len(queue) > 0 && requestsMade < maxRequests && fetchedPages < opts.MaxPages && !isCancelled() {
 		sort.SliceStable(queue, func(i, j int) bool { return queue[i].priority > queue[j].priority })
 		batch := make([]queueItem, 0, concurrency)
 		for len(batch) < concurrency && len(queue) > 0 && requestsMade < maxRequests {
@@ -341,6 +333,7 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 				continue
 			}
 			pages = append(pages, Page{URL: r.finalURL, HTML: r.html})
+			fetchedPages++
 
 			for _, l := range extractLinks(r.html, r.finalURL) {
 				if !isSameSite(l.URL, seed.String()) {
@@ -393,15 +386,15 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 				}
 			}
 		}
-		if opts.DelayMs > 0 {
-			sleepMs(opts.DelayMs)
+		if opts.DelayMs > 0 && !waitContext(runContext, time.Duration(opts.DelayMs)*time.Millisecond) {
+			break
 		}
 	}
 
 	return &SiteResult{
 		Host:         hostKey(seed.String()),
 		Pages:        pages,
-		PagesFetched: countFetched(),
+		PagesFetched: fetchedPages,
 		Skipped:      skipped,
 	}, nil
 }

@@ -1,28 +1,31 @@
-# mail-scraper (Go)
+# LeadForge (Go)
 
-AI-powered **personal-email lead generator** CLI, written entirely in Go (standard library only, zero dependencies).
+LeadForge is an open-source **AI lead discovery and outreach toolkit**, written entirely in Go (standard library only, zero dependencies).
 Give it a niche or a website and it finds real businesses, extracts **personal email addresses** of people (owners, founders, staff — not `info@`/`contact@` mailboxes), and outputs leads in CSV, Excel, JSON and more.
 
 High-concurrency by design: multiple sites are crawled in parallel (goroutines), pages within each site are fetched concurrently, search queries run in parallel, email verification and AI calls use worker pools.
 
+LeadForge is designed as a local-first, provider-agnostic toolkit. It does not require a hosted account, database, browser automation runtime, or JavaScript dependency. Use a local Ollama/LM Studio model, a supported API, or any OpenAI-compatible gateway.
+
 ## Install / build
 
 ```bash
-go build -o "$env:APPDATA\npm\mail-scraper.exe" .
+go build -trimpath -o "$env:APPDATA\npm\leadforge.exe" .
 ```
 
-The binary is already installed on PATH as `mail-scraper` (from any folder).
+The primary command is `leadforge`. The legacy `mail-scraper` command and config directory remain supported for existing users.
 
 ## Quick start
 
 ```bash
-mail-scraper                              # interactive menu (default)
-mail-scraper setup                        # add/change AI key (optional but recommended)
-mail-scraper providers                    # list all providers & key env vars
-mail-scraper config                       # show saved configuration
-mail-scraper --niche "bookstores in Paris" --limit 15 --verify
-mail-scraper --buyers --niche "coloring books" --location "Paris" --verify
-mail-scraper --url https://bookshop.com --verify --out leads
+leadforge                              # interactive menu (default)
+leadforge setup                        # add/change AI key (optional but recommended)
+leadforge providers                    # list all providers & key env vars
+leadforge config                       # show saved configuration
+leadforge doctor                       # check config, storage, and AI connectivity
+leadforge --niche "bookstores in Paris" --limit 15 --verify
+leadforge --buyers --niche "coloring books" --location "Paris" --verify
+leadforge --url https://bookshop.com --verify --out leads
 ```
 
 ## Personal emails only (default)
@@ -34,9 +37,13 @@ The AI lead reviewer is also instructed to keep only personal addresses.
 - `--keep-off-domain` — keep emails on other domains (e.g. Gmail) — free-mail addresses are kept by default.
 - `--strict` — only keep emails on the business domain or free-mail providers.
 
+## Responsible use
+
+Only collect and contact people when you have a lawful, authorized purpose. Respect robots.txt, site terms, rate limits, privacy requirements, and applicable anti-spam laws. Use `--respect-robots`, a conservative `--delay`, and a clear opt-out process for outreach. LeadForge is a discovery and export tool; it does not send email.
+
 ## AI providers
 
-Configure once with `mail-scraper setup`, or pass flags (`--ai-provider`, `--ai-key`, `--ai-model`, `--ai-base`), or set an environment variable.
+Configure once with `leadforge setup`, or pass flags (`--ai-provider`, `--ai-key`, `--ai-model`, `--ai-base`), or set an environment variable.
 
 Free routers / gateways supported out of the box:
 
@@ -50,7 +57,11 @@ Free routers / gateways supported out of the box:
 
 Common providers: `openai`, `anthropic`, `gemini`, `openrouter`, `groq`, `mistral`, `deepseek`, `xai`, `together`, `fireworks`, `perplexity`, `cerebras`, `sambanova`, `nvidia`, `huggingface`, `github`, `moonshot`, `qwen`, `azure`, `ollama` (local), `lmstudio` (local), `custom` (any OpenAI-compatible base URL).
 
-Key lookup order: `--ai-key` → `MAIL_SCRAPER_AI_KEY` → provider env vars → saved config at `~/.mail-scraper/config.json`.
+Key lookup order: `--ai-key` → `LEADFORGE_AI_KEY` → legacy `MAIL_SCRAPER_AI_KEY` → provider env vars → saved config at `~/.leadforge/config.json`.
+For custom/self-hosted OpenAI-compatible gateways, `AI_API_KEY`, `AI_API_BASE`, and
+`AI_API_MODEL` are also accepted. The base may be either the API root (for example
+`https://host/v1`) or the complete `/chat/completions` URL. Transient provider failures
+(timeouts, rate limits, and 5xx responses) are retried automatically with bounded backoff.
 
 What AI does when enabled:
 
@@ -81,9 +92,9 @@ Agent actions:
 | `done` | Stops and summarizes. |
 
 ```bash
-mail-scraper --agent --buyers --niche "coloring books" --location "Paris" --verify
-mail-scraper --agent --niche "bookstores in Paris" --steps 20 --verify
-mail-scraper --agent --url https://bookshop.com --pitch "I publish adult coloring books"
+leadforge --agent --buyers --niche "coloring books" --location "Paris" --verify
+leadforge --agent --niche "bookstores in Paris" --steps 20 --verify
+leadforge --agent --url https://bookshop.com --pitch "I publish adult coloring books"
 ```
 
 - `--steps <n>` — max agent steps (default 14, max 40).
@@ -132,27 +143,37 @@ What you want in the output:
 - `--preset full` (default) | `crm` | `emails` | `outreach`.
 - `--fields business_name,email,phone,website` — exact custom columns.
 - `--out <name>` and `--out-dir <folder>` — basename and destination folder.
+- `--json` — print only the final JSON payload to stdout, so it can be piped directly to
+  another program without progress text mixed into the data.
+
+## Performance notes
+
+The Go runtime reuses a tuned shared HTTP connection pool across crawling, search,
+verification, and AI requests. Sites and their pages remain bounded by the existing
+concurrency and max-page settings, crawl page counting is incremental, and AI agent
+history is compacted during long runs so smaller providers do not receive an ever-growing
+prompt. Repeated agent actions are skipped and reported back to the model.
 
 Examples:
 
 ```bash
 # Excel + CSV, one row per business, CRM columns
-mail-scraper --niche "bookstores in Paris" --layout business --preset crm --format csv,xlsx
+leadforge --niche "bookstores in Paris" --layout business --preset crm --format csv,xlsx
 
 # Buyers for your product + outreach drafts
-mail-scraper --buyers --niche "coloring books" --location "Paris" --verify \
+leadforge --buyers --niche "coloring books" --location "Paris" --verify \
   --pitch "I publish adult coloring books" --out-dir ./coloring-leads
 
 # Custom columns
-mail-scraper --url bookstore.com --fields business_name,email,phone,website --format csv
+leadforge --url bookstore.com --fields business_name,email,phone,website --format csv
 
 # Just personal emails as a text list
-mail-scraper --niche "yoga studios Lyon" --preset emails --format csv,txt
+leadforge --niche "yoga studios Lyon" --preset emails --format csv,txt
 ```
 
 ## Interactive CLI
 
-Run `mail-scraper`, `mail-scraper menu`, `mail-scraper ui`:
+Run `leadforge`, `leadforge menu`, `leadforge ui`:
 
 1. Find leads by niche
 2. Find buyers for a product (e.g. coloring books → bookstores, gift shops...)
@@ -161,11 +182,14 @@ Run `mail-scraper`, `mail-scraper menu`, `mail-scraper ui`:
 5. Setup AI provider
 6. Show configuration
 7. Show AI providers & key env vars
-8. Exit
+8. Run diagnostics
+9. Exit
 
 ## Development
 
 ```bash
-go build -o mail-scraper.exe .
+go build -trimpath -o leadforge.exe .
 go test ./...
 ```
+
+The repository also includes [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), a [MIT license](LICENSE), and GitHub Actions CI. Configuration automatically migrates from `~/.mail-scraper` to `~/.leadforge` when no explicit config directory is set.

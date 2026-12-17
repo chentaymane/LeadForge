@@ -13,9 +13,9 @@ import (
 // ---------------------------------------------------------------------------
 
 type nameParts struct {
-	First  string
-	Last   string
-	Valid  bool
+	First string
+	Last  string
+	Valid bool
 }
 
 func splitName(fullName string) nameParts {
@@ -105,7 +105,7 @@ func newAgentState(o *Options, ai AIConfig) *agentState {
 }
 
 func (s *agentState) logf(format string, a ...any) {
-	if !s.o.Quiet {
+	if !s.o.Quiet && !s.o.PrintJSON {
 		fmt.Printf(format, a...)
 	}
 }
@@ -676,7 +676,9 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 
 	completed := false
 	summary := ""
-	for step := 1; step <= maxSteps; step++ {
+	seenActions := map[string]bool{}
+	for step := 1; step <= maxSteps && !isCancelled(); step++ {
+		msgs = compactAgentMessages(msgs, 28000)
 		raw, err := aiChatMessages(ai, msgs, 1100, 0.25, 90*time.Second)
 		if err != nil {
 			state.logf("  %s step %d: %s\n", red("AGENT"), step, err.Error())
@@ -698,36 +700,44 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 		}
 		state.logf("  %s step %d/%d: %s\n", magenta("AGENT"), step, maxSteps, cyan(action))
 		var obs string
-		switch action {
-		case "search_web":
-			query := fmt.Sprint(parsed["query"])
-			state.logf("    %s %s => ", dim("search"), query)
-			obs = state.toolSearchWeb(query)
-		case "crawl_site":
-			url := fmt.Sprint(parsed["url"])
-			state.logf("    %s %s => ", dim("deep crawl"), url)
-			obs = state.toolCrawlSite(url)
-		case "fetch_page":
-			url := fmt.Sprint(parsed["url"])
-			state.logf("    %s %s => ", dim("fetch"), url)
-			obs = state.toolFetchPage(url)
-		case "deep_person":
-			name := fmt.Sprint(parsed["name"])
-			domain := fmt.Sprint(parsed["domain"])
-			state.logf("    %s %s@%s => ", dim("deep person"), name, domain)
-			obs = state.toolDeepPerson(name, domain)
-		case "guess_patterns":
-			name := fmt.Sprint(parsed["name"])
-			domain := fmt.Sprint(parsed["domain"])
-			state.logf("    %s %s@%s => ", dim("patterns"), name, domain)
-			obs = state.toolGuessPatterns(name, domain)
-		case "verify_email":
-			email := fmt.Sprint(parsed["email"])
-			state.logf("    %s %s => ", dim("verify"), email)
-			res := state.verifyLead(email)
-			obs = fmt.Sprintf("Email %s: mx_valid=%v verified=%v gravatar=%v", email, res.MXValid, res.Verified, res.Gravatar != nil && *res.Gravatar)
-		default:
-			obs = "Unknown action: " + action + ". Use one of the allowed actions."
+		actionKey := agentActionKey(action, parsed)
+		if actionKey != "" && seenActions[actionKey] {
+			obs = "This exact action was already executed. Choose a different next action or finish."
+		} else {
+			if actionKey != "" {
+				seenActions[actionKey] = true
+			}
+			switch action {
+			case "search_web":
+				query := fmt.Sprint(parsed["query"])
+				state.logf("    %s %s => ", dim("search"), query)
+				obs = state.toolSearchWeb(query)
+			case "crawl_site":
+				url := fmt.Sprint(parsed["url"])
+				state.logf("    %s %s => ", dim("deep crawl"), url)
+				obs = state.toolCrawlSite(url)
+			case "fetch_page":
+				url := fmt.Sprint(parsed["url"])
+				state.logf("    %s %s => ", dim("fetch"), url)
+				obs = state.toolFetchPage(url)
+			case "deep_person":
+				name := fmt.Sprint(parsed["name"])
+				domain := fmt.Sprint(parsed["domain"])
+				state.logf("    %s %s@%s => ", dim("deep person"), name, domain)
+				obs = state.toolDeepPerson(name, domain)
+			case "guess_patterns":
+				name := fmt.Sprint(parsed["name"])
+				domain := fmt.Sprint(parsed["domain"])
+				state.logf("    %s %s@%s => ", dim("patterns"), name, domain)
+				obs = state.toolGuessPatterns(name, domain)
+			case "verify_email":
+				email := fmt.Sprint(parsed["email"])
+				state.logf("    %s %s => ", dim("verify"), email)
+				res := state.verifyLead(email)
+				obs = fmt.Sprintf("Email %s: mx_valid=%v verified=%v gravatar=%v", email, res.MXValid, res.Verified, res.Gravatar != nil && *res.Gravatar)
+			default:
+				obs = "Unknown action: " + action + ". Use one of the allowed actions."
+			}
 		}
 		state.logf("%s\n", dim(strResult(obs)))
 		if len(obs) > 6000 {
@@ -736,12 +746,62 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 		msgs = append(msgs, ChatMessage{Role: "user", Content: "TOOL RESULT (" + action + "):\n" + obs})
 	}
 	if !completed {
-		state.logf("  %s\n", dim("AGENT finished (step limit reached)"))
+		if isCancelled() {
+			state.logf("  %s\n", yellow("AGENT stopped by cancellation"))
+		} else {
+			state.logf("  %s\n", dim("AGENT finished (step limit reached)"))
+		}
 	}
 	if summary != "" && !o.Quiet {
 		state.logf("  %s %s\n", magenta("Summary:"), summary)
 	}
 	return state.seeds, state.emails, state.businesses, state.failures
+}
+
+func agentActionKey(action string, parsed map[string]any) string {
+	if action == "" {
+		return ""
+	}
+	parts := []string{action}
+	for _, key := range []string{"query", "url", "name", "domain", "email"} {
+		if value := strings.TrimSpace(fmt.Sprint(parsed[key])); value != "" && value != "<nil>" {
+			parts = append(parts, strings.ToLower(value))
+		}
+	}
+	return strings.Join(parts, "|")
+}
+
+// Keep the system prompt, original task, and the most recent tool turns. Long
+// autonomous runs otherwise grow the prompt until smaller providers reject it
+// or spend most of their latency rereading stale observations.
+func compactAgentMessages(msgs []ChatMessage, maxChars int) []ChatMessage {
+	if maxChars <= 0 || len(msgs) <= 3 {
+		return msgs
+	}
+	total := 0
+	for _, msg := range msgs {
+		total += len(msg.Content)
+	}
+	if total <= maxChars {
+		return msgs
+	}
+	marker := ChatMessage{Role: "user", Content: "Earlier tool turns were compacted; rely on the current tool state and do not repeat completed actions."}
+	trimmed := []ChatMessage{msgs[0], msgs[1], marker}
+	budget := maxChars - len(msgs[0].Content) - len(msgs[1].Content) - len(marker.Content)
+	if budget <= 0 {
+		return trimmed
+	}
+	var tail []ChatMessage
+	for i := len(msgs) - 1; i >= 2 && budget > 0; i-- {
+		content := msgs[i].Content
+		if len(content) > budget {
+			content = content[len(content)-budget:]
+		}
+		tail = append([]ChatMessage{{Role: msgs[i].Role, Content: content}}, tail...)
+		budget -= len(content)
+	}
+	trimmed = append(trimmed, tail...)
+	return trimmed
 }
 
 func strResult(obs string) string {

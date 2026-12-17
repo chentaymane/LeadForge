@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -22,7 +23,7 @@ func printBanner(subtitle string) {
 	for _, line := range logoLines {
 		fmt.Println(cyan(line))
 	}
-	sub := dim("AI-powered client lead generator")
+	sub := dim(appName + " — open-source AI lead discovery")
 	if subtitle != "" {
 		sub += "  " + bold(subtitle)
 	}
@@ -44,7 +45,8 @@ func hr(label string) {
 }
 
 type Prompter struct {
-	r *bufio.Reader
+	r      *bufio.Reader
+	closed bool
 }
 
 func newPrompter() *Prompter {
@@ -52,7 +54,13 @@ func newPrompter() *Prompter {
 }
 
 func (p *Prompter) readLine() string {
-	line, _ := p.r.ReadString('\n')
+	if p.closed {
+		return ""
+	}
+	line, err := p.r.ReadString('\n')
+	if err != nil {
+		p.closed = true
+	}
 	return strings.TrimSpace(line)
 }
 
@@ -97,6 +105,9 @@ func (p *Prompter) selectOption(title string, options []string) int {
 		if err == nil && n >= 1 && n <= len(options) {
 			return n - 1
 		}
+		if p.closed {
+			return -1
+		}
 		fmt.Println(yellow("  Invalid choice."))
 	}
 }
@@ -123,7 +134,7 @@ func printConfigStatus(cfg Config, ai AIConfig) {
 }
 
 func printProviders(ai AIConfig) {
-	hr("AI providers — add a key with \"mail-scraper setup\" or an env var")
+	hr("AI providers — add a key with \"" + appCommand + " setup\" or an env var")
 	for _, p := range providerList {
 		active := ai.Available && ai.Provider != nil && ai.Provider.Key == p.Key
 		dot := dim("○")
@@ -140,8 +151,35 @@ func printProviders(ai AIConfig) {
 	}
 	fmt.Println()
 	fmt.Println(dim("  TokenRouter, FreeLLMAPI, OmniRouter and 9Router are preconfigured — just add their key/base in setup."))
-	fmt.Println(dim("  Any OpenAI-compatible endpoint also works: mail-scraper setup --ai-provider custom --ai-base <url> --ai-key <key> --ai-model <model>"))
+	fmt.Println(dim("  Any OpenAI-compatible endpoint also works: " + appCommand + " setup --ai-provider custom --ai-base <url> --ai-key <key> --ai-model <model>"))
 	fmt.Println()
+}
+
+func runDoctor() {
+	printBanner("Doctor")
+	fmt.Printf("  %s %s v%s\n", dim("Product:"), appName, version)
+	fmt.Printf("  %s %s\n", dim("Runtime:"), runtime.Version())
+	fmt.Printf("  %s %s\n", dim("Config :"), configPath())
+	if _, err := os.Stat(configDir()); err == nil {
+		fmt.Printf("  %s %s\n", dim("Storage:"), green("available"))
+	} else if os.IsNotExist(err) {
+		fmt.Printf("  %s %s\n", dim("Storage:"), yellow("not created yet (will be created on setup)"))
+	} else {
+		fmt.Printf("  %s %s\n", dim("Storage:"), red(err.Error()))
+	}
+	ai := resolveAIConfig(defaultOptions())
+	if !ai.Available || ai.Provider == nil {
+		fmt.Printf("  %s %s\n", dim("AI      :"), yellow("not configured"))
+		fmt.Println(dim("\n  Run `leadforge setup` or use a local Ollama/LM Studio provider."))
+		return
+	}
+	fmt.Printf("  %s %s\n", dim("AI      :"), describeAI(ai))
+	fmt.Printf("  %s ", dim("Connection:"))
+	if response, err := testAI(ai); err != nil {
+		fmt.Printf("%s %s\n", red("failed"), err.Error())
+	} else {
+		fmt.Printf("%s %s\n", green("healthy"), dim(response))
+	}
 }
 
 func setupWizard(flags *Options) error {
@@ -250,7 +288,7 @@ func setupWizard(flags *Options) error {
 	fmt.Printf("\n%s to %s (%s) ...\n", cyan("Testing connection"), p.Label, model)
 	if out, err := testAI(candidate); err != nil {
 		fmt.Printf("  %s %s\n", red("✗"), err.Error())
-		fmt.Println(yellow("  Saving anyway — you can re-run \"mail-scraper setup\" to fix it."))
+		fmt.Println(yellow("  Saving anyway — you can re-run \"" + appCommand + " setup\" to fix it."))
 	} else {
 		fmt.Printf("  %s AI responded: %s\n", green("✓"), dim(out))
 	}
@@ -284,10 +322,11 @@ func interactiveMenu() {
 			"Setup AI provider        " + dim("(add / change your API key)"),
 			"Show configuration",
 			"Show AI providers & key env vars",
+			"Run diagnostics         " + dim("(configuration, storage, AI connectivity)"),
 			"Exit",
 		}
 		choice := prompt.selectOption("Main menu", options)
-		if choice < 0 || choice == 7 {
+		if choice < 0 || choice == len(options)-1 {
 			fmt.Println(dim("\nBye.\n"))
 			return
 		}
@@ -406,5 +445,7 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		printConfigStatus(cfg, resolveAIConfig(defaultOptions()))
 	case 6:
 		printProviders(resolveAIConfig(defaultOptions()))
+	case 7:
+		runDoctor()
 	}
 }

@@ -163,11 +163,11 @@ func resolveAIConfig(o *Options) AIConfig {
 	}
 	key := o.AIKey
 	if key == "" {
-		key = os.Getenv("MAIL_SCRAPER_AI_KEY")
+		key = firstNonEmpty(os.Getenv("LEADFORGE_AI_KEY"), os.Getenv("MAIL_SCRAPER_AI_KEY"))
 	}
 	provKey := o.AIProvider
 	if provKey == "" {
-		provKey = os.Getenv("MAIL_SCRAPER_AI_PROVIDER")
+		provKey = firstNonEmpty(os.Getenv("LEADFORGE_AI_PROVIDER"), os.Getenv("MAIL_SCRAPER_AI_PROVIDER"))
 	}
 	if provKey == "" && saved != nil {
 		provKey = saved.Provider
@@ -201,15 +201,19 @@ func resolveAIConfig(o *Options) AIConfig {
 		}
 	}
 	if key == "" && saved != nil && saved.Key != "" {
-		key = saved.Key
+		// Never reuse a saved key for a different provider selected on the
+		// command line. That can silently send credentials to the wrong API.
+		if provKey == "" || strings.EqualFold(saved.Provider, provKey) {
+			key = saved.Key
+		}
 	}
 	baseFlag := o.AIBase
 	if baseFlag == "" {
-		baseFlag = os.Getenv("MAIL_SCRAPER_AI_BASE")
+		baseFlag = firstNonEmpty(os.Getenv("LEADFORGE_AI_BASE"), os.Getenv("MAIL_SCRAPER_AI_BASE"), os.Getenv("AI_API_BASE"), os.Getenv("OPENAI_BASE_URL"))
 	}
 	savedBase := ""
 	savedModel := ""
-	if saved != nil && (provKey == "" || saved.Provider == provKey) {
+	if saved != nil && (provKey == "" || strings.EqualFold(saved.Provider, provKey)) {
 		savedBase = saved.Base
 		savedModel = saved.Model
 	}
@@ -227,7 +231,7 @@ func resolveAIConfig(o *Options) AIConfig {
 			base = strings.TrimRight(ep, "/") + "/openai/v1"
 		}
 	}
-	model := firstNonEmpty(o.AIModel, os.Getenv("MAIL_SCRAPER_AI_MODEL"), savedModel, p.Model)
+	model := firstNonEmpty(o.AIModel, os.Getenv("LEADFORGE_AI_MODEL"), os.Getenv("MAIL_SCRAPER_AI_MODEL"), os.Getenv("AI_API_MODEL"), os.Getenv("OPENAI_MODEL"), savedModel, p.Model)
 	needsKey := p.Auth != "none"
 	available := (needsKey && key != "") || (!needsKey && base != "")
 	enabled := available
@@ -301,7 +305,7 @@ func aiChatMessages(ai AIConfig, chatmsgs []ChatMessage, maxTokens int, temperat
 	var url string
 	var payload any
 	if auth == "anthropic" {
-		url = base + "/messages"
+		url = joinAPIEndpoint(base, "/messages")
 		headers["x-api-key"] = ai.Key
 		headers["anthropic-version"] = "2023-06-01"
 		payload = map[string]any{
@@ -311,8 +315,8 @@ func aiChatMessages(ai AIConfig, chatmsgs []ChatMessage, maxTokens int, temperat
 			"system":      system,
 			"messages":    openAIMsgs,
 		}
-	}else {
-		url = base + "/chat/completions"
+	} else {
+		url = joinAPIEndpoint(base, "/chat/completions")
 		if auth == "azure" {
 			headers["api-key"] = ai.Key
 		} else if auth != "none" {
@@ -330,7 +334,7 @@ func aiChatMessages(ai AIConfig, chatmsgs []ChatMessage, maxTokens int, temperat
 			"max_tokens":  maxTokens,
 		}
 	}
-	status, body, err := httpPostJSON(url, headers, payload, timeout)
+	status, body, err := aiPostJSONWithRetry(url, headers, payload, timeout)
 	if err != nil {
 		return "", fmt.Errorf("AI request failed: %v", err)
 	}
@@ -374,49 +378,120 @@ func aiChatMessages(ai AIConfig, chatmsgs []ChatMessage, maxTokens int, temperat
 		}
 		return out, nil
 	}
-	var parsed struct {
-		Choices []struct {
-			Message struct {
-				Content          json.RawMessage `json:"content"`
-				ReasoningContent string          `json:"reasoning_content"`
-			} `json:"message"`
-		} `json:"choices"`
+	content, err := extractAIText(body)
+	if err != nil {
+		return "", err
 	}
-	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
-		return "", fmt.Errorf("AI response parse error: %v", err)
-	}
-	content := ""
-	if len(parsed.Choices) > 0 {
-		msg := parsed.Choices[0].Message
-		if len(msg.Content) > 0 {
-			var s string
-			if json.Unmarshal(msg.Content, &s) == nil {
-				content = s
-			} else {
-				var arr []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				}
-				if json.Unmarshal(msg.Content, &arr) == nil {
-					var parts []string
-					for _, c := range arr {
-						if c.Text != "" {
-							parts = append(parts, c.Text)
-						}
-					}
-					content = strings.Join(parts, "")
-				}
-			}
-		}
-		if strings.TrimSpace(content) == "" {
-			content = msg.ReasoningContent
-		}
-	}
-	content = strings.TrimSpace(content)
 	if content == "" {
 		return "", fmt.Errorf("AI returned an empty response")
 	}
 	return content, nil
+}
+
+// joinAPIEndpoint accepts either a provider root (/v1) or a fully-qualified
+// endpoint (/v1/chat/completions). This makes custom gateways and self-hosted
+// OpenAI-compatible servers work without the common double-path failure.
+func joinAPIEndpoint(base, suffix string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	suffix = "/" + strings.TrimLeft(suffix, "/")
+	if strings.HasSuffix(strings.ToLower(base), strings.ToLower(suffix)) {
+		return base
+	}
+	return base + suffix
+}
+
+func aiPostJSONWithRetry(rawurl string, headers map[string]string, payload any, timeout time.Duration) (int, string, error) {
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		status, body, err := httpPostJSON(rawurl, headers, payload, remaining)
+		if err == nil && status >= 200 && status < 300 {
+			return status, body, nil
+		}
+		if err != nil {
+			lastErr = err
+		} else {
+			lastErr = fmt.Errorf("HTTP %d", status)
+		}
+		if (err == nil && !retryableAIStatus(status)) || attempt == 2 {
+			return status, body, err
+		}
+		backoff := time.Duration(250*(1<<attempt)) * time.Millisecond
+		if remaining <= backoff {
+			break
+		}
+		if !waitContext(runContext, backoff) {
+			return 0, "", runContext.Err()
+		}
+	}
+	return 0, "", lastErr
+}
+
+func retryableAIStatus(status int) bool {
+	switch status {
+	case 408, 425, 429, 500, 502, 503, 504:
+		return true
+	default:
+		return false
+	}
+}
+
+func extractAIText(body string) (string, error) {
+	var root map[string]any
+	if err := json.Unmarshal([]byte(body), &root); err != nil {
+		return "", fmt.Errorf("AI response parse error: %v", err)
+	}
+	if text := jsonTextValue(root["output_text"]); text != "" {
+		return strings.TrimSpace(text), nil
+	}
+	if choices, ok := root["choices"].([]any); ok && len(choices) > 0 {
+		if choice, ok := choices[0].(map[string]any); ok {
+			if msg, ok := choice["message"].(map[string]any); ok {
+				if text := jsonTextValue(msg["content"]); text != "" {
+					return strings.TrimSpace(text), nil
+				}
+				if text := jsonTextValue(msg["reasoning_content"]); text != "" {
+					return strings.TrimSpace(text), nil
+				}
+			}
+			if text := jsonTextValue(choice["text"]); text != "" {
+				return strings.TrimSpace(text), nil
+			}
+		}
+	}
+	// Ollama-compatible gateways sometimes return {"message":{"content":"..."}}.
+	if msg, ok := root["message"].(map[string]any); ok {
+		if text := jsonTextValue(msg["content"]); text != "" {
+			return strings.TrimSpace(text), nil
+		}
+	}
+	return "", nil
+}
+
+func jsonTextValue(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case []any:
+		var parts []string
+		for _, item := range x {
+			if obj, ok := item.(map[string]any); ok {
+				if text, _ := obj["text"].(string); text != "" {
+					parts = append(parts, text)
+				}
+			}
+		}
+		return strings.Join(parts, "")
+	default:
+		return ""
+	}
 }
 
 func testAI(ai AIConfig) (string, error) {

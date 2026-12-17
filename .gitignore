@@ -1,6 +1,8 @@
 # Build artifacts
 mail-scraper.exe
 mail-scraper
+leadforge.exe
+leadforge
 *.test
 *.out
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 var testBin string
@@ -333,6 +334,83 @@ func TestParseBingWeb(t *testing.T) {
 	}
 }
 
+func TestAIProviderCompatibilityHelpers(t *testing.T) {
+	if got := joinAPIEndpoint("https://gateway.example/v1/", "/chat/completions"); got != "https://gateway.example/v1/chat/completions" {
+		t.Fatalf("unexpected endpoint: %s", got)
+	}
+	if got := joinAPIEndpoint("https://gateway.example/v1/chat/completions", "/chat/completions"); got != "https://gateway.example/v1/chat/completions" {
+		t.Fatalf("endpoint was duplicated: %s", got)
+	}
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"openai", `{"choices":[{"message":{"content":"pong"}}]}`, "pong"},
+		{"content parts", `{"choices":[{"message":{"content":[{"type":"text","text":"po"},{"type":"text","text":"ng"}]}}]}`, "pong"},
+		{"completion", `{"choices":[{"text":"pong"}]}`, "pong"},
+		{"ollama", `{"message":{"content":"pong"}}`, "pong"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := extractAIText(tc.body)
+			if err != nil || got != tc.want {
+				t.Fatalf("extractAIText() = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLeadForgeEnvironmentConfig(t *testing.T) {
+	t.Setenv("LEADFORGE_CONFIG_DIR", t.TempDir())
+	t.Setenv("LEADFORGE_AI_PROVIDER", "custom")
+	t.Setenv("LEADFORGE_AI_KEY", "leadforge-test-key")
+	t.Setenv("LEADFORGE_AI_BASE", "https://gateway.example/v1")
+	t.Setenv("LEADFORGE_AI_MODEL", "test-model")
+	t.Setenv("MAIL_SCRAPER_AI_PROVIDER", "")
+	t.Setenv("MAIL_SCRAPER_AI_KEY", "")
+
+	ai := resolveAIConfig(defaultOptions())
+	if !ai.Available || ai.Provider == nil || ai.Provider.Key != "custom" || ai.BaseURL != "https://gateway.example/v1" || ai.Model != "test-model" {
+		t.Fatalf("LEADFORGE environment was not applied: %+v", ai)
+	}
+}
+
+func TestAIRetryOnTransientProviderFailure(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer server.Close()
+
+	status, body, err := aiPostJSONWithRetry(server.URL, nil, map[string]string{"ping": "pong"}, 5*time.Second)
+	if err != nil || status != http.StatusOK || !strings.Contains(body, `"content":"ok"`) {
+		t.Fatalf("retry request = status %d, body %q, err %v", status, body, err)
+	}
+	if got := atomic.LoadInt32(&calls); got != 2 {
+		t.Fatalf("expected one retry, got %d calls", got)
+	}
+}
+
+func TestCompactAgentMessages(t *testing.T) {
+	msgs := []ChatMessage{
+		{Role: "system", Content: "system"},
+		{Role: "user", Content: "task"},
+		{Role: "assistant", Content: strings.Repeat("a", 100)},
+		{Role: "user", Content: strings.Repeat("b", 100)},
+		{Role: "assistant", Content: "latest"},
+	}
+	got := compactAgentMessages(msgs, 130)
+	if got[0].Content != "system" || got[1].Content != "task" || got[2].Content == "" || got[len(got)-1].Content != "latest" {
+		t.Fatalf("messages were not compacted safely: %+v", got)
+	}
+}
+
 func TestAgentMode(t *testing.T) {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -437,5 +515,17 @@ func TestNoAIOverrides(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "x.csv")); err != nil {
 		t.Errorf("output missing: %v", err)
+	}
+	jsonOutDir := t.TempDir()
+	jsonOut, err := runCLI(t, []string{}, "--url", site.URL, "--keep-off-domain", "--no-ai", "--json", "--out", "json", "--out-dir", jsonOutDir, "--max-pages", "1", "--no-sitemap", "--delay", "0")
+	if err != nil {
+		t.Fatalf("json run failed: %v\n%s", err, jsonOut)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &payload); err != nil {
+		t.Fatalf("--json emitted non-JSON progress: %v\n%s", err, jsonOut)
+	}
+	if payload["leads"] == nil {
+		t.Fatalf("--json payload missing leads: %s", jsonOut)
 	}
 }

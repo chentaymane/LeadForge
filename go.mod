@@ -1,3 +1,3 @@
-module mailscraper
+module leadforge
 
 go 1.25

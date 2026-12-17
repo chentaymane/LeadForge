@@ -18,14 +18,14 @@ type Config struct {
 }
 
 func configDir() string {
-	if d := os.Getenv("MAIL_SCRAPER_CONFIG_DIR"); d != "" {
+	if d := firstNonEmpty(os.Getenv("LEADFORGE_CONFIG_DIR"), os.Getenv("MAIL_SCRAPER_CONFIG_DIR")); d != "" {
 		if abs, err := filepath.Abs(d); err == nil {
 			return abs
 		}
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".mail-scraper")
+	return filepath.Join(home, ".leadforge")
 }
 
 func configPath() string {
@@ -34,14 +34,23 @@ func configPath() string {
 
 func loadConfig() Config {
 	var cfg Config
-	b, err := os.ReadFile(configPath())
-	if err != nil {
-		return cfg
+	paths := []string{configPath()}
+	// Migrate transparently from the original product name when the user has
+	// not explicitly selected a config directory.
+	if os.Getenv("LEADFORGE_CONFIG_DIR") == "" && os.Getenv("MAIL_SCRAPER_CONFIG_DIR") == "" {
+		home, _ := os.UserHomeDir()
+		paths = append(paths, filepath.Join(home, ".mail-scraper", "config.json"))
 	}
-	if json.Unmarshal(b, &cfg) != nil {
-		return Config{}
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if json.Unmarshal(b, &cfg) == nil {
+			return cfg
+		}
 	}
-	return cfg
+	return Config{}
 }
 
 func saveConfig(cfg Config) error {
