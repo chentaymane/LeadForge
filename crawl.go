@@ -3,11 +3,13 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,6 +38,7 @@ type CrawlOpts struct {
 	Sitemap       bool
 	JS            bool
 	RespectRobots bool
+	Reader        bool // use r.jina.ai text proxy when a site blocks direct requests
 }
 
 type SiteResult struct {
@@ -43,11 +46,12 @@ type SiteResult struct {
 	Pages        []Page
 	PagesFetched int
 	Skipped      int
+	LastErr      string
 }
 
 var errRobotsBlocked = errors.New("blocked by robots.txt")
 
-var skipExtRe = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|svg|ico|bmp|avif|pdf|zip|rar|7z|gz|tar|mp4|mp3|wav|ogg|webm|mov|avi|css|js|mjs|woff2?|ttf|eot|otf|xlsx?|docx?|pptx?|csv|exe|dmg|iso)(\?|#|$)`)
+var skipExtRe = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|svg|ico|bmp|avif|pdf|zip|rar|7z|gz|tar|mp4|mp3|wav|ogg|webm|mov|avi|css|js|mjs|map|woff2?|ttf|eot|otf|xlsx?|docx?|pptx?|csv|exe|dmg|iso|xml|txt|json|webmanifest|rss|atom)(\?|#|$)`)
 
 var contactWords = []string{
 	"contact", "contact-us", "contactus", "contactez", "nous-contacter", "kontakt",
@@ -61,15 +65,78 @@ var contactWords = []string{
 	"get-in-touch", "devenir-client", "nos-agences", "agences", "bureaux", "offices",
 	"locations", "filiales", "subsidiaries", "rejoignez-nous", "travailler-avec-nous",
 	"work-with-us", "pricing", "devis", "quote", "nos-services", "services",
+	"meet-the-team", "our-people", "who-we-are", "quienes-somos", "nosotros", "chi-siamo",
+	"quem-somos", "uber-uns", "team-member", "staff-member", "management-team", "our-story",
+	"notre-histoire", "histoire", "company", "entreprise", "directeur", "owner", "founder",
+	"auteurs", "autor", "redaktion", "impressum", "anfahrt", "kontaktformular",
 }
 
 var commonPaths = []string{
-	"/contact", "/contact-us", "/contactus", "/contact.html",
-	"/about", "/about-us", "/team", "/our-team", "/people",
+	"/contact", "/contact-us", "/contact-us/", "/contactus", "/contact.html",
+	"/about", "/about-us", "/about/", "/about-us/", "/team", "/team/", "/our-team",
+	"/our-team/", "/meet-the-team", "/people", "/staff", "/leadership", "/management",
+	"/company", "/who-we-are", "/our-story", "/about/team",
 	"/imprint", "/impressum", "/legal-notice", "/mentions-legales",
-	"/politique-de-confidentialite", "/qui-sommes-nous", "/a-propos",
+	"/politique-de-confidentialite", "/privacy-policy", "/qui-sommes-nous", "/a-propos",
 	"/notre-equipe", "/nos-agences", "/contactez-nous", "/nous-contacter",
-	"/sitemap.xml", "/robots.txt",
+	"/kontakt", "/contacto", "/contatti", "/quienes-somos", "/nosotros", "/chi-siamo",
+	"/quem-somos", "/devis", "/quote", "/pricing", "/tarifs",
+	"/.well-known/security.txt",
+}
+
+var trackingParams = map[string]bool{
+	"fbclid": true, "gclid": true, "msclkid": true, "yclid": true, "mc_cid": true,
+	"mc_eid": true, "utm_source": true, "utm_medium": true, "utm_campaign": true,
+	"utm_term": true, "utm_content": true, "utm_id": true, "_ga": true, "ref": true,
+}
+
+var assetPathRe = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|svg|ico|bmp|avif|pdf|zip|rar|7z|gz|tar|mp4|mp3|wav|ogg|webm|mov|avi|css|js|mjs|map|woff2?|ttf|eot|otf|xlsx?|docx?|pptx?|csv|exe|dmg|iso|xml|txt|json|webmanifest|rss|atom)(\?|#|$)`)
+
+// normalizeURLLoose folds together the same page reached with different
+// spellings (trailing slash, tracking query params, host case) so the crawl
+// budget is not spent fetching the same page three times.
+func normalizeURLLoose(rawurl string) string {
+	u, err := url.Parse(rawurl)
+	if err != nil {
+		return rawurl
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	u.Fragment = ""
+	u.RawFragment = ""
+	if u.Path != "/" {
+		u.Path = strings.TrimRight(u.Path, "/")
+	}
+	if u.RawQuery != "" {
+		q := u.Query()
+		for k := range q {
+			if trackingParams[strings.ToLower(k)] {
+				q.Del(k)
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	return u.String()
+}
+
+func isContentPage(rawurl string) bool {
+	u, err := url.Parse(rawurl)
+	if err != nil {
+		return false
+	}
+	p := strings.ToLower(u.Path)
+	if assetPathRe.MatchString(p) {
+		return false
+	}
+	for _, bad := range []string{"/wp-json/", "/wp-admin/", "/cdn-cgi/", "/xmlrpc.php", "/feed/", "/wp-login"} {
+		if strings.Contains(p, bad) {
+			return false
+		}
+	}
+	if strings.Contains(strings.ToLower(u.RawQuery), "replytocom=") {
+		return false
+	}
+	return true
 }
 
 var negPriorityRe = regexp.MustCompile(`(?i)/tag/|/category/|/author/|/page/\d|\?page=|\?p=|/wp-content/|/feed\b`)
@@ -77,6 +144,7 @@ var contactBoostRe = regexp.MustCompile(`(?i)/contact\b|/about\b|/team\b|/kontak
 var anchorRe = regexp.MustCompile(`(?is)<a\b[^>]*href\s*=\s*["']?([^"'\s>]+)["']?[^>]*>(.*?)</a>`)
 var scriptSrcRe = regexp.MustCompile(`(?i)<script\b[^>]*src\s*=\s*["']([^"']+\.js(?:\?[^"']*)?)["']`)
 var locRe = regexp.MustCompile(`(?is)<loc>\s*([^<\s]+)\s*</loc>`)
+var sitemapIndexRe = regexp.MustCompile(`(?i)<sitemapindex\b`)
 var metaTagRe = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
 var attrRe = regexp.MustCompile(`(?is)([a-z0-9_:\-]+)\s*=\s*["']([^"']*)["']`)
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
@@ -101,6 +169,11 @@ func linkPriority(linkURL, text string) int {
 	}
 	if negPriorityRe.MatchString(hay) {
 		score -= 40
+	}
+	// Language-switcher duplicates (/fr/contact, /de/kontakt, ...) are cheap
+	// but eat the page budget; keep the canonical page first.
+	if localePrefixRe.MatchString(strings.ToLower(linkURL)) {
+		score -= 35
 	}
 	return score
 }
@@ -168,32 +241,166 @@ func robotsAllows(robotsTxt, pathname string) bool {
 	return true
 }
 
-func discoverSitemap(seed *url.URL, timeout time.Duration) []string {
-	origin := seed.Scheme + "://" + seed.Host
-	var urls []string
-	for _, path := range []string{"/sitemap.xml"} {
-		_, _, body, err := fetchText(origin+path, timeout, nil)
-		if err != nil || body == "" {
+// fetchSitemapDoc fetches one sitemap and returns page URLs plus any child
+// sitemaps listed by a <sitemapindex>. A sitemap is never treated as a content
+// page: it is only used to discover real HTML pages.
+func fetchSitemapDoc(rawurl string, timeout time.Duration) (pages []string, children []string, ok bool) {
+	status, _, body, err := fetchText(rawurl, timeout, nil)
+	if err != nil || status >= 400 || body == "" {
+		return nil, nil, false
+	}
+	if !strings.Contains(body, "<loc>") {
+		return nil, nil, false
+	}
+	isIndex := sitemapIndexRe.MatchString(body)
+	for _, m := range locRe.FindAllStringSubmatch(body, -1) {
+		u := strings.TrimSpace(decodeHTML(m[1]))
+		if u == "" {
 			continue
 		}
-		for _, m := range locRe.FindAllStringSubmatch(body, -1) {
-			u := strings.TrimSpace(decodeHTML(m[1]))
-			if u == "" {
-				continue
-			}
-			abs, err := url.Parse(u)
-			if err == nil && abs.Host != "" && abs.Host != seed.Host {
-				continue
-			}
-			urls = append(urls, u)
+		if isIndex {
+			children = append(children, u)
+		} else {
+			pages = append(pages, u)
 		}
 	}
-	return urls
+	return pages, children, true
+}
+
+func preferredSitemapChild(rawurl string) bool {
+	low := strings.ToLower(rawurl)
+	for _, bad := range []string{"category", "tag", "attachment", "testimonial", "video", "review", "portfolio", "author"} {
+		if strings.Contains(low, bad) {
+			return false
+		}
+	}
+	return true
+}
+
+var localePrefixRe = regexp.MustCompile(`^/(?:[a-z]{2}|[a-z]{2}-[a-z]{2})/`)
+
+// sitemapPenalty deprioritises locale duplicates (e.g. /fr/contact) so the
+// crawl budget goes to the canonical page first.
+func sitemapPenalty(rawurl string) int {
+	u, err := url.Parse(rawurl)
+	if err != nil {
+		return 0
+	}
+	if localePrefixRe.MatchString(strings.ToLower(u.Path)) {
+		return 35
+	}
+	return 0
+}
+
+// discoverSitemapURLs walks robots.txt Sitemap entries and the common sitemap
+// locations, following one level of sitemap index. Fetches run in parallel and
+// are hard-bounded so a huge sitemap cannot stall a crawl.
+func discoverSitemapURLs(seed *url.URL, timeout time.Duration) []string {
+	origin := seed.Scheme + "://" + seed.Host
+	seen := map[string]bool{}
+	var roots []string
+	addRoot := func(u string) {
+		u = strings.TrimSpace(u)
+		if u == "" || seen[u] || len(roots) >= 4 {
+			return
+		}
+		seen[u] = true
+		roots = append(roots, u)
+	}
+	if _, _, body, err := fetchText(origin+"/robots.txt", minDuration(timeout, 8*time.Second), nil); err == nil {
+		for _, line := range strings.Split(body, "\n") {
+			l := strings.TrimSpace(line)
+			if strings.HasPrefix(strings.ToLower(l), "sitemap:") {
+				addRoot(strings.TrimSpace(l[len("sitemap:"):]))
+			}
+		}
+	}
+	for _, p := range []string{"/sitemap.xml", "/sitemap_index.xml", "/sitemap-index.xml", "/wp-sitemap.xml"} {
+		addRoot(origin + p)
+	}
+
+	smTimeout := minDuration(timeout, 10*time.Second)
+	type smResult struct {
+		pages    []string
+		children []string
+	}
+	results := make([]smResult, len(roots))
+	var wg sync.WaitGroup
+	for i, root := range roots {
+		wg.Add(1)
+		go func(i int, root string) {
+			defer wg.Done()
+			pages, children, ok := fetchSitemapDoc(root, smTimeout)
+			if ok {
+				results[i] = smResult{pages: pages, children: children}
+			}
+		}(i, root)
+	}
+	wg.Wait()
+
+	var out []string
+	seenURL := map[string]bool{}
+	push := func(u string) {
+		u = strings.TrimSpace(u)
+		if u == "" || seenURL[u] || len(out) >= 400 {
+			return
+		}
+		seenURL[u] = true
+		out = append(out, u)
+	}
+	var childList []string
+	seenChild := map[string]bool{}
+	for _, r := range results {
+		for _, u := range r.pages {
+			push(u)
+		}
+		for _, c := range r.children {
+			if !preferredSitemapChild(c) || seenChild[c] || len(childList) >= 6 {
+				continue
+			}
+			seenChild[c] = true
+			childList = append(childList, c)
+		}
+	}
+	childResults := make([][]string, len(childList))
+	var cwg sync.WaitGroup
+	for i, child := range childList {
+		cwg.Add(1)
+		go func(i int, child string) {
+			defer cwg.Done()
+			pages, _, ok := fetchSitemapDoc(child, smTimeout)
+			if ok {
+				childResults[i] = pages
+			}
+		}(i, child)
+	}
+	cwg.Wait()
+	for _, pages := range childResults {
+		for _, u := range pages {
+			push(u)
+		}
+	}
+	return out
 }
 
 type queueItem struct {
 	url      string
 	priority int
+}
+
+func fetchReader(rawurl string, timeout time.Duration) (int, string, error) {
+	t := timeout
+	if t < 25*time.Second {
+		t = 25 * time.Second
+	}
+	status, _, body, err := fetchText("https://r.jina.ai/"+rawurl, t, map[string]string{"Accept": "text/plain"})
+	if err != nil {
+		return status, "", err
+	}
+	if strings.TrimSpace(body) == "" {
+		return status, "", fmt.Errorf("empty reader response")
+	}
+	return status, body, nil
 }
 
 func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
@@ -214,6 +421,7 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 	if concurrency > 8 {
 		concurrency = 8
 	}
+	seedURL := normalizeURLLoose(seed.String())
 
 	robotsTxt := ""
 	if opts.RespectRobots {
@@ -226,22 +434,25 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 	queue := []queueItem{}
 	queued := map[string]bool{}
 	visited := map[string]bool{}
+	fetchedFinal := map[string]bool{}
+	jsSeen := map[string]bool{}
 
 	enqueue := func(rawurl string, priority int) {
-		u, err := url.Parse(rawurl)
-		if err != nil {
+		final := normalizeURLLoose(rawurl)
+		u, err := url.Parse(final)
+		if err != nil || final == "" {
 			return
 		}
-		u.Fragment = ""
-		u.RawFragment = ""
-		final := u.String()
 		if visited[final] || queued[final] {
 			return
 		}
 		if !strings.HasPrefix(u.Scheme, "http") || !isSameSite(final, seed.String()) {
 			return
 		}
-		if skipExtRe.MatchString(u.Path + "?" + u.RawQuery) {
+		if !isContentPage(final) {
+			return
+		}
+		if len(queue) > 700 && priority < 20 {
 			return
 		}
 		queued[final] = true
@@ -250,14 +461,27 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 
 	enqueue(seed.String(), 1000)
 	if opts.Sitemap {
-		for _, u := range discoverSitemap(seed, opts.Timeout) {
-			enqueue(u, 40+linkPriority(u, ""))
+		for _, u := range discoverSitemapURLs(seed, opts.Timeout) {
+			au, err := url.Parse(u)
+			if err != nil || au.Host == "" || !isSameSite(u, seed.String()) {
+				continue
+			}
+			base := linkPriority(u, "")
+			p := 10 + base
+			if base >= 25 {
+				p = 50 + (base - 25)
+			}
+			p -= sitemapPenalty(u)
+			if p < 1 {
+				p = 1
+			}
+			enqueue(u, p)
 		}
 	}
 	if opts.Probe {
 		origin := seed.Scheme + "://" + seed.Host
 		for _, p := range commonPaths {
-			enqueue(origin+p, 30)
+			enqueue(origin+p, 45)
 		}
 	}
 
@@ -265,7 +489,9 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 	requestsMade := 0
 	skipped := 0
 	fetchedPages := 0
-	maxRequests := opts.MaxPages*4 + 60
+	lastErr := ""
+	var readerCalls int32
+	maxRequests := opts.MaxPages*4 + 80
 
 	for len(queue) > 0 && requestsMade < maxRequests && fetchedPages < opts.MaxPages && !isCancelled() {
 		sort.SliceStable(queue, func(i, j int) bool { return queue[i].priority > queue[j].priority })
@@ -274,7 +500,7 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 			it := queue[0]
 			queue = queue[1:]
 			queued[it.url] = false
-			if visited[it.url] {
+			if visited[it.url] || fetchedFinal[it.url] {
 				continue
 			}
 			visited[it.url] = true
@@ -290,6 +516,7 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 			blocked  bool
 			finalURL string
 			html     string
+			err      string
 		}
 		results := make([]fetchRes, len(batch))
 		var wg sync.WaitGroup
@@ -306,9 +533,19 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 					results[i] = fetchRes{it: it, blocked: true}
 					return
 				}
-				_, finalURL, body, err := fetchText(it.url, opts.Timeout, nil)
-				if err != nil || body == "" {
-					results[i] = fetchRes{it: it}
+				status, finalURL, body, ferr := fetchText(it.url, opts.Timeout, nil)
+				if ferr != nil || body == "" {
+					// Blocked/timed-out sites: fall back to the text proxy, but
+					// only for the seed and high-priority contact pages so the
+					// extra latency stays bounded.
+					if opts.Reader && (it.url == seedURL || it.priority >= 45) && atomic.LoadInt32(&readerCalls) < 8 {
+						atomic.AddInt32(&readerCalls, 1)
+						if _, rbody, rerr := fetchReader(it.url, opts.Timeout); rerr == nil && rbody != "" {
+							results[i] = fetchRes{it: it, ok: true, finalURL: it.url, html: rbody}
+							return
+						}
+					}
+					results[i] = fetchRes{it: it, err: fetchErrText(status, ferr)}
 					return
 				}
 				if finalURL == "" {
@@ -319,19 +556,29 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 		}
 		wg.Wait()
 
+		remaining := opts.MaxPages - fetchedPages
 		for _, r := range results {
 			if r.blocked {
 				skipped++
 				continue
 			}
 			if !r.ok {
-				if r.it.url == seed.String() && seed.Scheme == "https" {
+				if r.err != "" && lastErr == "" {
+					lastErr = r.it.url + ": " + r.err
+				}
+				if r.it.url == seedURL && seed.Scheme == "https" {
 					alt := *seed
 					alt.Scheme = "http"
 					enqueue(alt.String(), r.it.priority)
 				}
 				continue
 			}
+			finalKey := normalizeURLLoose(r.finalURL)
+			if fetchedFinal[finalKey] || remaining <= 0 {
+				continue
+			}
+			fetchedFinal[finalKey] = true
+			remaining--
 			pages = append(pages, Page{URL: r.finalURL, HTML: r.html})
 			fetchedPages++
 
@@ -341,12 +588,12 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 				}
 				p := linkPriority(l.URL, l.Text)
 				if p <= 0 {
-					continue
+					p = 1
 				}
 				enqueue(l.URL, 10+p)
 			}
 
-			if opts.JS && len(pages) <= 6 {
+			if opts.JS && fetchedPages <= 6 {
 				matches := scriptSrcRe.FindAllStringSubmatch(r.html, -1)
 				base, _ := url.Parse(r.finalURL)
 				var jsURLs []string
@@ -358,6 +605,11 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 					if err != nil || !isSameSite(ju.String(), seed.String()) {
 						continue
 					}
+					key := normalizeURLLoose(ju.String())
+					if jsSeen[key] {
+						continue
+					}
+					jsSeen[key] = true
 					jsURLs = append(jsURLs, ju.String())
 				}
 				if len(jsURLs) > 0 {
@@ -396,7 +648,21 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 		Pages:        pages,
 		PagesFetched: fetchedPages,
 		Skipped:      skipped,
+		LastErr:      lastErr,
 	}, nil
+}
+
+func fetchErrText(status int, err error) string {
+	if err != nil {
+		if status > 0 {
+			return fmt.Sprintf("HTTP %d (%v)", status, err)
+		}
+		return err.Error()
+	}
+	if status > 0 {
+		return fmt.Sprintf("HTTP %d", status)
+	}
+	return "empty response"
 }
 
 func metaContent(html, prop string) string {

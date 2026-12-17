@@ -4,11 +4,73 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+// dirWritable reports whether files can actually be created in dir. Creating a
+// probe file avoids the "everything looks fine until the final write" failure
+// that happens when the process is launched from a read-only directory such as
+// C:\Program Files\Git (Git Bash's / mapping) or another protected folder.
+func dirWritable(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false
+	}
+	f, err := os.CreateTemp(dir, ".leadforge-write-test-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
+}
+
+// resolveOutputDir picks the folder used for output files. Explicit --out-dir
+// wins; then the current folder; then Desktop\leadforge-leads, ~/leadforge-leads
+// and finally the system temp folder. The returned note explains a fallback.
+func resolveOutputDir(cwd, explicit string) (string, string) {
+	if strings.TrimSpace(explicit) != "" {
+		dir := explicit
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(cwd, explicit)
+		}
+		if dirWritable(dir) {
+			return dir, ""
+		}
+		fallback := fallbackOutputDir()
+		return fallback, fmt.Sprintf("Output folder %q is not writable; writing to %s instead.", dir, fallback)
+	}
+	if dirWritable(cwd) {
+		return cwd, ""
+	}
+	fallback := fallbackOutputDir()
+	return fallback, fmt.Sprintf("Current folder %q is not writable; writing to %s instead.", cwd, fallback)
+}
+
+func fallbackOutputDir() string {
+	home, _ := os.UserHomeDir()
+	var candidates []string
+	if home != "" {
+		if desktop := filepath.Join(home, "Desktop"); dirWritable(desktop) {
+			candidates = append(candidates, filepath.Join(desktop, "leadforge-leads"))
+		}
+		candidates = append(candidates, filepath.Join(home, "leadforge-leads"))
+	}
+	candidates = append(candidates, filepath.Join(os.TempDir(), "leadforge-leads"))
+	for _, c := range candidates {
+		if dirWritable(c) {
+			return c
+		}
+	}
+	return os.TempDir()
+}
 
 var allFormats = []string{"csv", "xlsx", "json", "jsonl", "html", "md", "txt", "tsv"}
 var supportedFormats = map[string]bool{
@@ -148,6 +210,9 @@ func leadRecords(leads []*Lead, bizList []*Business) []map[string]any {
 		}
 		if l.AIReason != "" {
 			rec["ai_reason"] = l.AIReason
+		}
+		if l.SMTP != "" {
+			rec["smtp"] = l.SMTP
 		}
 		out = append(out, rec)
 	}
@@ -623,48 +688,49 @@ func writeOutputs(w WriteOpts) ([]string, []string, error) {
 	}
 	cols := resolveColumns(w.Layout, w.Preset, w.Fields, sample)
 	var written []string
+	var buildErrs []error
+	write := func(path string, data []byte) {
+		if dir := filepath.Dir(path); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				buildErrs = append(buildErrs, fmt.Errorf("%s: %w", path, err))
+				return
+			}
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			buildErrs = append(buildErrs, fmt.Errorf("%s: %w", path, err))
+			return
+		}
+		written = append(written, path)
+	}
 	for _, fmtName := range w.Formats {
 		var path string
 		switch fmtName {
 		case "csv":
 			path = w.OutBase + ".csv"
-			if err := os.WriteFile(path, []byte(toCSV(rows, cols)), 0o644); err != nil {
-				return written, cols, err
-			}
+			write(path, []byte(toCSV(rows, cols)))
 		case "tsv":
 			path = w.OutBase + ".tsv"
-			if err := os.WriteFile(path, []byte(toTSV(rows, cols)), 0o644); err != nil {
-				return written, cols, err
-			}
+			write(path, []byte(toTSV(rows, cols)))
 		case "json":
 			path = w.OutBase + ".json"
 			b, err := json.MarshalIndent(w.Payload, "", "  ")
 			if err != nil {
-				return written, cols, err
+				buildErrs = append(buildErrs, fmt.Errorf("%s: %w", path, err))
+				continue
 			}
-			if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
-				return written, cols, err
-			}
+			write(path, append(b, '\n'))
 		case "jsonl":
 			path = w.OutBase + ".jsonl"
-			if err := os.WriteFile(path, []byte(toJSONL(richRows)), 0o644); err != nil {
-				return written, cols, err
-			}
+			write(path, []byte(toJSONL(richRows)))
 		case "html":
 			path = w.OutBase + ".html"
-			if err := os.WriteFile(path, []byte(renderHTMLReport(w.BizList, len(w.Leads), w.Title, w.GenAt)), 0o644); err != nil {
-				return written, cols, err
-			}
+			write(path, []byte(renderHTMLReport(w.BizList, len(w.Leads), w.Title, w.GenAt)))
 		case "md":
 			path = w.OutBase + ".md"
-			if err := os.WriteFile(path, []byte(renderMarkdownReport(w.BizList, len(w.Leads), w.Title, w.GenAt)), 0o644); err != nil {
-				return written, cols, err
-			}
+			write(path, []byte(renderMarkdownReport(w.BizList, len(w.Leads), w.Title, w.GenAt)))
 		case "txt":
 			path = w.OutBase + ".txt"
-			if err := os.WriteFile(path, []byte(toEmailsTXT(w.BizList)), 0o644); err != nil {
-				return written, cols, err
-			}
+			write(path, []byte(toEmailsTXT(w.BizList)))
 		case "xlsx":
 			path = w.OutBase + ".xlsx"
 			sheetName := "Leads"
@@ -673,16 +739,14 @@ func writeOutputs(w WriteOpts) ([]string, []string, error) {
 			}
 			b, err := buildXLSX(rows, cols, sheetName)
 			if err != nil {
-				return written, cols, err
+				buildErrs = append(buildErrs, fmt.Errorf("%s: %w", path, err))
+				continue
 			}
-			if err := os.WriteFile(path, b, 0o644); err != nil {
-				return written, cols, err
-			}
+			write(path, b)
 		default:
 			continue
 		}
-		written = append(written, path)
 	}
 	_ = filepath.Base
-	return written, cols, nil
+	return written, cols, errors.Join(buildErrs...)
 }

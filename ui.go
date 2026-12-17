@@ -308,7 +308,7 @@ func interactiveMenu() {
 	if ai.Available {
 		fmt.Printf("  %s %s\n", dim("AI:"), green(describeAI(ai)))
 	} else {
-		fmt.Printf("  %s %s %s\n", dim("AI:"), yellow("not configured"), dim("— run setup (option 4) to add an AI key"))
+		fmt.Printf("  %s %s %s\n", dim("AI:"), yellow("not configured"), dim("— run setup (option 5) to add an AI key"))
 	}
 	fmt.Println()
 
@@ -391,7 +391,10 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		if n, err := strconv.Atoi(prompt.ask("Max pages per business", "14")); err == nil && n > 0 {
 			o.MaxPages = n
 		}
-		o.Verify = prompt.confirm("Verify emails (DNS MX + Gravatar)?", false)
+		o.Verify = prompt.confirm("Verify emails (MX + Gravatar, and SMTP-check guessed addresses)?", false)
+		if o.Verify {
+			o.GuessUnverified = prompt.confirm("If a mail server refuses verification, keep the single best guess per person?", false)
+		}
 		useAI := false
 		if ai.Available {
 			useAI = prompt.confirm("Use AI assistance (queries, extraction, personal-email QA)?", true)
@@ -429,6 +432,7 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		}
 		o.Format = prompt.ask("Output formats (all = csv,xlsx,json,jsonl,html,md,txt,tsv, or list e.g. csv,xlsx)", "all")
 		o.Out = prompt.ask("Output file basename", "leads")
+		o.OutDir = prompt.ask("Output folder (blank = current folder; falls back if read-only)", "")
 		o.AI = useAI
 		o.NoAI = !useAI
 		o.AIQa = useAI

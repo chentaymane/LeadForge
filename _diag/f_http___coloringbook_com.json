@@ -1,0 +1,19 @@
+{
+  "businesses": null,
+  "failures": [],
+  "generated_at": "2026-12-17T01:00:58Z",
+  "leads": [],
+  "query": {
+    "domain": null,
+    "names": null,
+    "niche": null,
+    "urls": [
+      "http://coloringbook.com"
+    ]
+  },
+  "stats": {
+    "businesses": 0,
+    "emails": 0
+  },
+  "version": "6.0.0"
+}

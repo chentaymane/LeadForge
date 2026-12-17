@@ -69,6 +69,7 @@ func helpText() string {
   --no-probe              Disable common contact/about/team path probing.
   --no-sitemap            Disable sitemap discovery.
   --no-js                 Don't scan linked JS bundles for emails.
+  --no-reader             Don't fall back to the r.jina.ai text proxy for blocked sites.
   --respect-robots        Obey robots.txt disallow rules fully.
   --delay <ms>            Delay between request batches per site (default 150).
 
@@ -78,6 +79,14 @@ func helpText() string {
   --include-role          Also keep role/business mailboxes (default: dropped).
   --keep-off-domain       Keep emails found on other domains (default: off-domain dropped).
   --strict                Only keep emails on the business domain or free-mail providers.
+
+` + bold("EXTRA DISCOVERY") + `
+  --no-email-search       Don't search the web for published addresses per site.
+  --no-guess              Don't generate name patterns for people found on a site.
+  --guess-unverified      Keep the most likely pattern per person even when the mail
+                          server refuses SMTP verification (marked guess; may bounce).
+  --no-smtp               Don't confirm pattern guesses via SMTP RCPT (default: on with --verify).
+                          Confirmed guesses are only kept when the mailbox is proven.
 
 ` + bold("VERIFICATION") + `
   --verify                DNS MX + Gravatar check on every email.
@@ -114,6 +123,9 @@ var boolFlags = map[string]bool{
 	"--no-ai-extract": true, "--no-ai-qa": true, "--buyers": true, "--menu": true,
 	"--interactive": true, "--quiet": true, "-q": true, "--json": true,
 	"-h": true, "--help": true, "-V": true, "--version": true, "--agent": true,
+	"--no-guess": true, "--no-email-search": true, "--no-reader": true, "--no-smtp": true,
+	"--guess": true, "--email-search": true, "--reader": true, "--smtp": true,
+	"--guess-unverified": true,
 }
 
 func splitComma(v string) []string {
@@ -197,6 +209,24 @@ func parseArgs(args []string) *Options {
 			o.Sitemap = false
 		case "--no-js":
 			o.JS = false
+		case "--no-guess":
+			o.Guess = false
+		case "--guess":
+			o.Guess = true
+		case "--guess-unverified":
+			o.GuessUnverified = true
+		case "--no-email-search":
+			o.EmailSearch = false
+		case "--email-search":
+			o.EmailSearch = true
+		case "--no-reader":
+			o.Reader = false
+		case "--reader":
+			o.Reader = true
+		case "--no-smtp":
+			o.SMTP = false
+		case "--smtp":
+			o.SMTP = true
 		case "--respect-robots":
 			o.RespectRobots = true
 		case "--delay":
@@ -373,6 +403,14 @@ func runOptions(o *Options) {
 		fmt.Printf(format, a...)
 	}
 
+	// Decide where outputs will go *before* the (potentially long) crawl, so a
+	// read-only working directory (e.g. C:\Program Files\Git under Git Bash)
+	// falls back to a writable folder instead of failing at the very end.
+	outDir, outNote := resolveOutputDir(cwd, o.OutDir)
+	if outNote != "" {
+		logf("%s\n", yellow(outNote))
+	}
+
 	for _, f := range o.Files {
 		b, err := os.ReadFile(filepath.Join(cwd, f))
 		if err != nil {
@@ -417,9 +455,11 @@ func runOptions(o *Options) {
 	seeds := append([]string{}, o.Urls...)
 	emailsByAddr := map[string]*Lead{}
 	businesses := map[string]*Business{}
+	peopleBySite := map[string][]PersonCandidate{}
 	var failures []SiteFailure
 	var dataMu sync.Mutex
 	var failMu sync.Mutex
+	var peopleMu sync.Mutex
 
 	if o.Agent && !ai.Enabled {
 		logf("%s\n", yellow(fmt.Sprintf("Note: --agent requires AI — run \"%s setup\" to add an API key. Running standard pipeline.", appCommand)))
@@ -453,9 +493,14 @@ func runOptions(o *Options) {
 				logf("  %s %s\n", dim("query:"), q)
 			}
 			var mu sync.Mutex
-			var collected []SearchResult
 			searchLimit := maxInt(o.Limit, 10)
-			mapPool(queries, 3, func(q string) {
+			collected := make([][]SearchResult, len(queries))
+			indices := make([]int, len(queries))
+			for i := range indices {
+				indices[i] = i
+			}
+			mapPool(indices, 3, func(idx int) {
+				q := queries[idx]
 				if len(queries) > 1 {
 					time.Sleep(150 * time.Millisecond)
 				}
@@ -466,21 +511,23 @@ func runOptions(o *Options) {
 					mu.Unlock()
 					return
 				}
-				mu.Lock()
-				collected = append(collected, res...)
-				mu.Unlock()
+				collected[idx] = res
 			})
-			sort.SliceStable(collected, func(i, j int) bool {
-				if collected[i].URL != collected[j].URL {
-					return collected[i].URL < collected[j].URL
+			// Preserve each engine's relevance order and interleave the queries
+			// round-robin: sorting alphabetically used to pick results at random.
+			var merged []SearchResult
+			for rank := 0; rank < searchLimit; rank++ {
+				for qi := range collected {
+					if rank < len(collected[qi]) {
+						merged = append(merged, collected[qi][rank])
+					}
 				}
-				return collected[i].Title < collected[j].Title
-			})
+			}
 			kept := 0
 			skippedDirs := 0
 			seenHosts := map[string]bool{}
 			seenURLs := map[string]bool{}
-			for _, r := range collected {
+			for _, r := range merged {
 				if kept >= o.Limit {
 					break
 				}
@@ -540,6 +587,7 @@ func runOptions(o *Options) {
 			Sitemap:       o.Sitemap,
 			JS:            o.JS,
 			RespectRobots: o.RespectRobots,
+			Reader:        o.Reader,
 		}
 
 		addLeadEmail := func(email, host, sourceURL string, aiExtracted bool) (isNew bool, info EmailInfo) {
@@ -588,6 +636,16 @@ func runOptions(o *Options) {
 					logf("  %s %s\n", red("["+host+"] error:"), err.Error())
 					return
 				}
+				if site.PagesFetched == 0 {
+					reason := "no pages fetched (site blocks automated requests or is unreachable)"
+					if site.LastErr != "" {
+						reason = "no pages fetched: " + site.LastErr
+					}
+					failMu.Lock()
+					failures = append(failures, SiteFailure{Seed: seed, Error: reason})
+					failMu.Unlock()
+					logf("  %s %s\n", red("["+host+"] error:"), reason)
+				}
 				biz := &Business{Site: host, Socials: map[string]string{}}
 				for _, page := range site.Pages {
 					info := extractBusinessInfo(page.HTML)
@@ -596,6 +654,20 @@ func runOptions(o *Options) {
 
 				siteEmails := 0
 				sitePersonal := 0
+				var sitePeople []PersonCandidate
+				seenPeople := map[string]bool{}
+				addPerson := func(pc PersonCandidate) {
+					name := strings.TrimSpace(pc.Name)
+					if name == "" || !plausiblePersonName(name) {
+						return
+					}
+					key := strings.ToLower(name)
+					if seenPeople[key] {
+						return
+					}
+					seenPeople[key] = true
+					sitePeople = append(sitePeople, PersonCandidate{Name: name, Role: pc.Role, Email: pc.Email})
+				}
 				for _, page := range site.Pages {
 					emails := extractEmailsFromHTML(page.HTML)
 					for _, email := range emails {
@@ -615,6 +687,7 @@ func runOptions(o *Options) {
 						}
 					}
 					for _, pc := range extractPersonCandidates(page.HTML) {
+						addPerson(pc)
 						if pc.Email == "" {
 							continue
 						}
@@ -648,7 +721,31 @@ func runOptions(o *Options) {
 						}
 						dataMu.Unlock()
 					}
+					for _, name := range extractBylineNames(page.HTML) {
+						addPerson(PersonCandidate{Name: name})
+					}
+					for _, pc := range extractNameRolePairs(page.HTML) {
+						addPerson(pc)
+					}
 				}
+
+				// Extra address/people sources that do not spend the page budget:
+				// security.txt, WordPress REST users, author metadata.
+				extraEmails, extraPeople := enrichSite(host, minDuration(timeout, 10*time.Second))
+				for _, se := range extraEmails {
+					if isNew, info := addLeadEmail(se.Email, host, se.Source, false); isNew {
+						siteEmails++
+						if info.Kind == "personal" {
+							sitePersonal++
+						}
+					}
+				}
+				for _, p := range extraPeople {
+					addPerson(p)
+				}
+				peopleMu.Lock()
+				peopleBySite[host] = append(peopleBySite[host], sitePeople...)
+				peopleMu.Unlock()
 
 				if ai.Enabled && o.AIExtract && (siteEmails == 0 || biz.Name == "") {
 					dataMu.Lock()
@@ -719,6 +816,98 @@ func runOptions(o *Options) {
 				dataMu.Unlock()
 				logf("  %s %s — %d page(s), %s email(s) (%d personal)\n", dim("["+host+"]"), bold(firstNonEmpty(biz.Name, host)), site.PagesFetched, bold(fmt.Sprintf("%d", siteEmails)), sitePersonal)
 			})
+		}
+
+		// Web-search harvesting: when a site hides its inbox, addresses often
+		// surface in snippets from directories, press pages and profiles.
+		if o.EmailSearch && len(seeds) > 0 {
+			var searchSeeds []string
+			for _, s := range seeds {
+				if isSearchableHost(hostKey(s)) {
+					searchSeeds = append(searchSeeds, s)
+				}
+			}
+			if len(searchSeeds) > 0 {
+				logf("\n%s for published addresses ...\n", cyan("Web search"))
+				mapPool(searchSeeds, 2, func(seed string) {
+					host := hostKey(seed)
+					dataMu.Lock()
+					personal := 0
+					for _, l := range emailsByAddr {
+						if l.Site == host && l.Kind == "personal" {
+							personal++
+						}
+					}
+					dataMu.Unlock()
+					if personal >= 2 {
+						return
+					}
+					for _, se := range webEmailsForDomain(host, timeout) {
+						if isNew, _ := addLeadEmail(se.Email, host, se.Source, false); isNew {
+							dataMu.Lock()
+							if l := emailsByAddr[se.Email]; l != nil {
+								l.Context = append(l.Context, "found via web search")
+							}
+							dataMu.Unlock()
+							logf("  %s %s %s\n", dim("["+host+"]"), bold(se.Email), dim("via search"))
+						}
+					}
+				})
+			}
+		}
+
+		// Pattern guessing + SMTP RCPT verification: names discovered on the
+		// site become candidate business addresses; only mailboxes the mail
+		// server itself confirms are kept (no guessing without proof).
+		if o.Verify && o.Guess && o.SMTP && len(peopleBySite) > 0 {
+			peopleMu.Lock()
+			peopleCopy := make(map[string][]PersonCandidate, len(peopleBySite))
+			for k, v := range peopleBySite {
+				peopleCopy[k] = v
+			}
+			peopleMu.Unlock()
+			addGuess := func(email, host, source, name, role, proof string) bool {
+				dataMu.Lock()
+				_, exists := emailsByAddr[email]
+				dataMu.Unlock()
+				if exists {
+					return false
+				}
+				isNew, _ := addLeadEmail(email, host, source, false)
+				if !isNew {
+					return false
+				}
+				dataMu.Lock()
+				if l := emailsByAddr[email]; l != nil {
+					l.PatternGuess = true
+					switch proof {
+					case "smtp":
+						l.SMTP = "valid"
+					case "gravatar":
+						l.SMTP = "gravatar"
+					default:
+						l.SMTP = "unknown"
+					}
+					l.PersonName = name
+					l.PersonRole = role
+					note := "pattern guess"
+					switch proof {
+					case "smtp":
+						note += " confirmed by SMTP RCPT"
+					case "gravatar":
+						note += " matched to a Gravatar profile"
+					default:
+						note += " (unverified — verify before outreach)"
+					}
+					l.Context = append(l.Context, note)
+				}
+				dataMu.Unlock()
+				return true
+			}
+			confirmed, unverified := guessVerifiedPatterns(peopleCopy, addGuess, 120, o.GuessUnverified, logf)
+			if confirmed > 0 || unverified > 0 {
+				logf("  %s %d confirmed, %d unverified pattern lead(s)\n", magenta("Guess"), confirmed, unverified)
+			}
 		}
 
 		// Optional name-based lookups
@@ -970,15 +1159,6 @@ func runOptions(o *Options) {
 	}
 
 	// Write outputs
-	outDir := cwd
-	if o.OutDir != "" {
-		if filepath.IsAbs(o.OutDir) {
-			outDir = o.OutDir
-		} else {
-			outDir = filepath.Join(cwd, o.OutDir)
-		}
-	}
-	_ = os.MkdirAll(outDir, 0o755)
 	outBase := filepath.Join(outDir, o.Out)
 
 	var formats []string

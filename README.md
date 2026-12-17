@@ -87,12 +87,21 @@ leadforge --url https://bookshop.com --verify --out leads
 
 ## Personal emails only (default)
 
-By default the tool keeps **only personal email addresses** — e.g. `john.smith@acme.com`, `alice.martin@…`, `jane@gmail.com` — and **drops** role/business inboxes (`info@`, `contact@`, `sales@`, `support@`, `hello@`, `admin@`, `noreply@`, `jobs@`, …).
+By default the tool keeps **only personal email addresses** — e.g. `john.smith@acme.com`, `alice.martin@…`, `jane@gmail.com` — and **drops** role/business inboxes (`info@`, `contact@`, `sales@`, `support@`, `hello@`, `admin@`, `noreply@`, `jobs@`, …) plus contact-form placeholders (`you@company.com`, `name@yourdomain.com`) and obfuscated Cloudflare `data-cfemail` addresses that decode to role mailboxes.
 The AI lead reviewer is also instructed to keep only personal addresses.
 
 - `--include-role` — also keep role/business mailboxes (off by default).
 - `--keep-off-domain` — keep emails on other domains (e.g. Gmail) — free-mail addresses are kept by default.
 - `--strict` — only keep emails on the business domain or free-mail providers.
+
+## Extra discovery (where personal emails actually are)
+
+When a site hides its inbox, LeadForge looks in the places addresses and names usually leak:
+
+- **Deep crawl** — contact/about/team/people/legal pages, expanded path probing, sitemap indexes (followed as discovery only, never fetched as pages), JSON-LD, author metadata, JS bundles, and obfuscated emails (`[at]`, `(at)`, `{at}`, ` at ` / ` dot `, HTML entities, Cloudflare `data-cfemail` and `email-protection#…`, base64 and `"name" + "@" + "domain"` JS strings).
+- **Web search** — per business, searches the public web for `"@domain"` and harvests addresses from result snippets (directories, press pages, profiles). `--no-email-search` disables it.
+- **WordPress REST users** — `wp-json/wp/v2/users` often exposes staff display names; `security.txt` sometimes carries a personal security contact.
+- **Name → SMTP-verified pattern guesses** — for people whose names were discovered on the site, generates `first.last@`, `flast@`, `first@`, … candidates and asks the domain's **mail server (SMTP RCPT)** whether the mailbox exists. Confirmed addresses are kept and marked `pattern_guess` with `smtp=valid`; a Gravatar hit also counts as confirmation. Catch-all domains are rejected. If a server refuses the verification connection (missing reverse DNS is common), `--guess-unverified` instead keeps the single most likely pattern per person, clearly marked `smtp=unknown` so you can review it. `--no-guess` / `--no-smtp` disable this; it runs with `--verify`.
 
 ## Responsible use
 
@@ -172,7 +181,8 @@ leadforge --agent --url https://bookshop.com --pitch "I publish adult coloring b
 - `--max-pages <n>` — max pages per business (default 14).
 - `--concurrency <n>` — businesses crawled in parallel (default 6); each site fetches 5 pages in parallel; search queries run in parallel; verification runs with a worker pool.
 - Deep crawl follows contact/about/team/legal links, sitemaps, JS bundles, JSON-LD, meta tags and obfuscated emails (`[at]`, HTML entities, Cloudflare `data-cfemail`, etc.).
-- `--no-probe`, `--no-sitemap`, `--no-js`, `--respect-robots`, `--delay <ms>`, `--timeout <sec>`.
+- Sites that answer `403`/`503` to plain HTTP can be read through the `r.jina.ai` text proxy (`--no-reader` disables it).
+- `--no-probe`, `--no-sitemap`, `--no-js`, `--no-reader`, `--respect-robots`, `--delay <ms>`, `--timeout <sec>`.
 
 ## Verification & filtering
 
@@ -200,6 +210,7 @@ What you want in the output:
 - `--preset full` (default) | `crm` | `emails` | `outreach`.
 - `--fields business_name,email,phone,website` — exact custom columns.
 - `--out <name>` and `--out-dir <folder>` — basename and destination folder.
+  If the chosen folder is not writable (for example a Git Bash `/` that maps to `C:\Program Files\Git`), outputs go to `Desktop\leadforge-leads`, `~\leadforge-leads` or the temp folder, and the chosen path is printed.
 - `--json` — print only the final JSON payload to stdout, so it can be piped directly to
   another program without progress text mixed into the data.
 

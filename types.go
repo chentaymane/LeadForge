@@ -85,6 +85,11 @@ type Options struct {
 	Quiet              bool
 	PrintJSON          bool
 	IncludeDirectories bool
+	Reader             bool
+	Guess              bool
+	GuessUnverified    bool
+	EmailSearch        bool
+	SMTP               bool
 	AI                 bool
 	NoAI               bool
 	AIKey              string
@@ -116,6 +121,10 @@ func defaultOptions() *Options {
 		Preset:      "full",
 		Format:      "all",
 		Concurrency: 6,
+		Reader:      true,
+		Guess:       true,
+		EmailSearch: true,
+		SMTP:        true,
 		AIQueries:   true,
 		AIExtract:   true,
 		AIQa:        true,

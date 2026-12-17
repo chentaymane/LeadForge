@@ -403,6 +403,15 @@ func (s *agentState) toolCrawlSite(rawurl string) string {
 			fmt.Fprintf(&b, "- %s (%s)\n", p.Name, p.Role)
 		}
 	}
+	if names := siteNames(site.Pages); len(names) > 0 {
+		fmt.Fprintf(&b, "Names found (no email yet):\n")
+		for i, n := range names {
+			if i >= 10 {
+				break
+			}
+			fmt.Fprintf(&b, "- %s%s\n", n.Name, nameRoleSuffix("", n.Role))
+		}
+	}
 	// candidate contact/team pages for deeper crawling
 	contactPages := map[string]bool{}
 	for _, page := range site.Pages {

@@ -150,6 +150,9 @@ Given the product and optional location, produce 4-6 web search queries that sur
 Rules:
 - Include the location in each query when provided.
 - Write in the local language when the location suggests a non-English country (include native-language queries).
+- Prefer plain business-type queries ("independent bookstore", "gift shop", "toy store", "museum shop", "stationery shop") combined with the product or its category — not marketplace/wholesale wording.
+- Exclude marketplaces and directories with negative terms where possible, e.g. -alibaba -amazon -etsy -walmart -yelp.
+- Make 1-2 queries contact-oriented ("contact" / "email") so real contact pages rank.
 - Avoid directory/list article domains.
 - Return ONLY a JSON array of strings.`
 	user := fmt.Sprintf("Product: %s\nLocation: %s\nReturn 4-6 queries for businesses that would buy/resell this product.", product, firstNonEmpty(location, "(not specified)"))

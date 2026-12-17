@@ -6,8 +6,13 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
+
+// blockedEngines remembers search engines that returned a challenge/empty
+// page, so later queries don't wait on them again.
+var blockedEngines sync.Map
 
 var directoryDomains = map[string]bool{
 	"yelp.com": true, "yelp.fr": true, "pagesjaunes.fr": true, "houzz.com": true, "houzz.fr": true,
@@ -29,10 +34,25 @@ var directoryDomains = map[string]bool{
 	"doctolib.fr": true, "goldenpages.be": true, "europages.com": true, "europages.fr": true, "clutch.co": true,
 	"sortlist.com": true, "sortlist.fr": true, "goodfirms.co": true, "guest-suite.com": true, "agendise.fr": true,
 	"thelocal.fr": true, "timeout.com": true, "timeout.fr": true,
+	"alibaba.com": true, "aliexpress.com": true, "made-in-china.com": true, "globalsources.com": true,
+	"dhgate.com": true, "1688.com": true, "taobao.com": true, "wish.com": true, "joom.com": true,
+	"tradeindia.com": true, "indiamart.com": true, "ec21.com": true, "tradewheel.com": true,
+	"chinabrands.com": true,
+	// Big tech / media / reference / code hosts: never a local business lead.
+	"adobe.com": true, "github.com": true, "gitlab.com": true, "huaweicloud.com": true,
+	"cambridge.org": true, "britannica.com": true, "merriam-webster.com": true,
+	"dictionary.com": true, "thesaurus.com": true, "stackoverflow.com": true,
+	"stackexchange.com": true, "csdn.net": true, "zhihu.com": true, "baidu.com": true,
+	"bilibili.com": true, "fandom.com": true, "wikihow.com": true, "substack.com": true,
+	"blogspot.com": true, "tumblr.com": true, "wordpress.com": true, "wixsite.com": true,
+	"squarespace.com": true, "weebly.com": true, "shopify.com": true, "godaddy.com": true,
+	"nytimes.com": true, "bbc.com": true, "bbc.co.uk": true, "cnn.com": true, "forbes.com": true,
+	"huffpost.com": true, "buzzfeed.com": true, "mashable.com": true, "theguardian.com": true,
 }
 
 var listicleRe = regexp.MustCompile(`(?i)\b(best|top\s*\d+|top\s+[a-z]+|guide|ranking|ranked|reviews?\s+of|comparison|\d+\s+(best|great|amazing|top))\b`)
 var blogPathRe = regexp.MustCompile(`(?i)/(blog|news|article|articles|guides?|magazine|culture|stories|wiki)\b`)
+var contentTitleRe = regexp.MustCompile(`(?i)\b(definition|meaning|dictionary|wikipedia|wiki|how\s+to|tutorial|lyrics|recipe|free\s+(?:online|printable|coloring\s+pages?)|printable\s+coloring|download\s+(?:free|pdf))\b`)
 
 func isDirectoryURL(rawurl string) bool {
 	h := hostKey(rawurl)
@@ -52,6 +72,9 @@ func isNonBusinessResult(r SearchResult) bool {
 		return true
 	}
 	if listicleRe.MatchString(r.Title) {
+		return true
+	}
+	if contentTitleRe.MatchString(r.Title) {
 		return true
 	}
 	if u, err := url.Parse(r.URL); err == nil && blogPathRe.MatchString(strings.ToLower(u.Path)) {
@@ -240,12 +263,18 @@ func searchWeb(query string, limit int, timeout time.Duration) ([]SearchResult, 
 	}
 	lastErr := "search failed"
 	for _, e := range engines {
+		if _, blocked := blockedEngines.Load(e.name); blocked {
+			continue
+		}
 		_, _, html, err := fetchText(e.url, timeout, nil)
 		if err != nil || !e.check(html) {
 			if err != nil {
 				lastErr = e.name + ": " + err.Error()
 			} else {
+				// An engine that answers with an empty/challenge page is
+				// blocked for this process; don't pay its timeout again.
 				lastErr = e.name + ": blocked/empty response"
+				blockedEngines.Store(e.name, true)
 			}
 			continue
 		}

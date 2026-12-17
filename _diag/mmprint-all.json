@@ -1,0 +1,112 @@
+{
+  "businesses": [
+    {
+      "address": "245 Westbury Ave, 11514, Carle Place, New York, United States",
+      "business_name": "Commercial Printing Company - Booklets, Catalogs, Postcards, Direct Mail \u0026 More",
+      "business_site": "mmprint.com",
+      "category": null,
+      "city": "Carle Place",
+      "contact_names": null,
+      "country": "United States",
+      "description": "The Marsid M\u0026M Group is a full service printing company offering direct mail and design services. Give us a call toll free! 1-877-mmprint",
+      "email_count": 2,
+      "emails": [
+        "you@company.com",
+        "info@mmprint.com"
+      ],
+      "outreach_body": null,
+      "outreach_subject": null,
+      "phone": null,
+      "primary_email": "you@company.com",
+      "score": 45,
+      "socials": {
+        "facebook": "https://www.facebook.com/mmprint",
+        "instagram": "https://www.instagram.com/mm.print/",
+        "x": "https://twitter.com/mmprint",
+        "youtube": "https://www.youtube.com/mmprint"
+      },
+      "verified": false,
+      "website": "https://mmprint.com"
+    }
+  ],
+  "failures": [],
+  "generated_at": "2026-12-17T00:53:12Z",
+  "leads": [
+    {
+      "address": "245 Westbury Ave, 11514, Carle Place, New York, United States",
+      "ai_confidence": null,
+      "ai_extracted": false,
+      "ai_reason": null,
+      "ai_verdict": null,
+      "business_name": "Commercial Printing Company - Booklets, Catalogs, Postcards, Direct Mail \u0026 More",
+      "business_site": "mmprint.com",
+      "category": "personal",
+      "city": "Carle Place",
+      "context": null,
+      "country": "United States",
+      "description": "The Marsid M\u0026M Group is a full service printing company offering direct mail and design services. Give us a call toll free! 1-877-mmprint",
+      "email": "you@company.com",
+      "gravatar": null,
+      "mx_valid": null,
+      "outreach_body": null,
+      "outreach_subject": null,
+      "pattern_guess": false,
+      "person_name": null,
+      "person_role": null,
+      "phone": null,
+      "score": 45,
+      "smtp": null,
+      "socials": "facebook: https://www.facebook.com/mmprint | instagram: https://www.instagram.com/mm.print/ | x: https://twitter.com/mmprint | youtube: https://www.youtube.com/mmprint",
+      "sources": [
+        "https://mmprint.com/contact-us/"
+      ],
+      "verified": null,
+      "website": "https://mmprint.com"
+    },
+    {
+      "address": "245 Westbury Ave, 11514, Carle Place, New York, United States",
+      "ai_confidence": null,
+      "ai_extracted": false,
+      "ai_reason": null,
+      "ai_verdict": null,
+      "business_name": "Commercial Printing Company - Booklets, Catalogs, Postcards, Direct Mail \u0026 More",
+      "business_site": "mmprint.com",
+      "category": "role",
+      "city": "Carle Place",
+      "context": null,
+      "country": "United States",
+      "description": "The Marsid M\u0026M Group is a full service printing company offering direct mail and design services. Give us a call toll free! 1-877-mmprint",
+      "email": "info@mmprint.com",
+      "gravatar": null,
+      "mx_valid": null,
+      "outreach_body": null,
+      "outreach_subject": null,
+      "pattern_guess": false,
+      "person_name": null,
+      "person_role": null,
+      "phone": null,
+      "score": 10,
+      "smtp": null,
+      "socials": "facebook: https://www.facebook.com/mmprint | instagram: https://www.instagram.com/mm.print/ | x: https://twitter.com/mmprint | youtube: https://www.youtube.com/mmprint",
+      "sources": [
+        "https://mmprint.com",
+        "https://mmprint.com/contact-us/"
+      ],
+      "verified": null,
+      "website": "https://mmprint.com"
+    }
+  ],
+  "query": {
+    "domain": null,
+    "names": null,
+    "niche": null,
+    "urls": [
+      "https://mmprint.com"
+    ]
+  },
+  "stats": {
+    "businesses": 1,
+    "emails": 2
+  },
+  "version": "6.0.0"
+}

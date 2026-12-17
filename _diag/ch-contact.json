@@ -1,0 +1,79 @@
+{
+  "businesses": [
+    {
+      "address": null,
+      "business_name": "Coloring Hub",
+      "business_site": "coloringhub.com",
+      "category": null,
+      "city": null,
+      "contact_names": null,
+      "country": null,
+      "description": "Whether you have a comment or suggestion to share, we appreciate your feedback. You can reach us by emailing contact@coloringhub.com.",
+      "email_count": 1,
+      "emails": [
+        "contact@coloringhub.com"
+      ],
+      "outreach_body": null,
+      "outreach_subject": null,
+      "phone": null,
+      "primary_email": "contact@coloringhub.com",
+      "score": 10,
+      "socials": {
+        "facebook": "https://www.facebook.com/ColoringHubOfficial/",
+        "instagram": "https://www.instagram.com/coloringhubofficial/",
+        "x": "https://cdn.convertbox.com/convertbox/js/embed.js",
+        "youtube": "https://www.youtube.com/@coloringhubofficial"
+      },
+      "verified": false,
+      "website": "https://coloringhub.com"
+    }
+  ],
+  "failures": [],
+  "generated_at": "2026-12-17T00:55:32Z",
+  "leads": [
+    {
+      "address": null,
+      "ai_confidence": null,
+      "ai_extracted": false,
+      "ai_reason": null,
+      "ai_verdict": null,
+      "business_name": "Coloring Hub",
+      "business_site": "coloringhub.com",
+      "category": "role",
+      "city": null,
+      "context": null,
+      "country": null,
+      "description": "Whether you have a comment or suggestion to share, we appreciate your feedback. You can reach us by emailing contact@coloringhub.com.",
+      "email": "contact@coloringhub.com",
+      "gravatar": null,
+      "mx_valid": null,
+      "outreach_body": null,
+      "outreach_subject": null,
+      "pattern_guess": false,
+      "person_name": null,
+      "person_role": null,
+      "phone": null,
+      "score": 10,
+      "smtp": null,
+      "socials": "facebook: https://www.facebook.com/ColoringHubOfficial/ | instagram: https://www.instagram.com/coloringhubofficial/ | x: https://cdn.convertbox.com/convertbox/js/embed.js | youtube: https://www.youtube.com/@coloringhubofficial",
+      "sources": [
+        "https://coloringhub.com/contact"
+      ],
+      "verified": null,
+      "website": "https://coloringhub.com"
+    }
+  ],
+  "query": {
+    "domain": null,
+    "names": null,
+    "niche": null,
+    "urls": [
+      "https://coloringhub.com/contact"
+    ]
+  },
+  "stats": {
+    "businesses": 1,
+    "emails": 1
+  },
+  "version": "6.0.0"
+}
