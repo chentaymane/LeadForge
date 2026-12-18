@@ -150,7 +150,7 @@ func leadRecords(leads []*Lead, bizList []*Business) []map[string]any {
 			"business_site":    nil,
 			"website":          nil,
 			"email":            l.Email,
-			"category":         l.Kind,
+			"category":         nil,
 			"score":            l.Score,
 			"person_name":      nil,
 			"person_role":      nil,
@@ -747,6 +747,5 @@ func writeOutputs(w WriteOpts) ([]string, []string, error) {
 			continue
 		}
 	}
-	_ = filepath.Base
 	return written, cols, errors.Join(buildErrs...)
 }

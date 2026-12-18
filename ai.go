@@ -90,11 +90,12 @@ func jsonToStrings(v any) []string {
 	return out
 }
 
+var lineCleanRe = regexp.MustCompile(`^[\s\-*\d.)]+`)
+
 func lineFallbackQueries(raw string, max int) []string {
 	var out []string
-	cleanRe := regexp.MustCompile(`^[\s\-*\d.)]+`)
 	for _, l := range strings.Split(raw, "\n") {
-		l = strings.TrimSpace(cleanRe.ReplaceAllString(l, ""))
+		l = strings.TrimSpace(lineCleanRe.ReplaceAllString(l, ""))
 		if len(l) > 2 && len(l) < 160 {
 			out = append(out, l)
 		}
@@ -105,11 +106,28 @@ func lineFallbackQueries(raw string, max int) []string {
 	return out
 }
 
+func sanitizeExpandedQueries(queries []string, niche string, max int) []string {
+	terms := meaningfulTerms(niche)
+	if len(terms) == 0 {
+		if len(queries) > max {
+			return queries[:max]
+		}
+		return queries
+	}
+	kept := filterQueriesForTerms(queries, terms)
+	if len(kept) > max {
+		kept = kept[:max]
+	}
+	return kept
+}
+
 func expandNicheQueries(niche string, ai AIConfig) []string {
 	system := `You are a B2B lead-generation search strategist. Given a niche/industry query, produce web search queries that will surface real local business websites (not directories, not listicles).
 Rules:
+- Every query must keep at least one distinctive word from the niche (or its local-language translation).
 - Keep the same language as the niche query when it is not English; include local-language variants if the location suggests another language.
 - Return 3 to 5 queries, including local-language "contact" / "email" style queries that surface business sites directly.
+- Prefer specific business-type queries; never return just a generic word like "shop" or "gift".
 - Avoid directory domains (yelp, pagesjaunes, tripadvisor, etc.) in queries.
 - Respond ONLY with a JSON array of strings.`
 	user := "Niche: " + niche
@@ -121,8 +139,9 @@ Rules:
 	if len(queries) == 0 {
 		queries = lineFallbackQueries(raw, 5)
 	}
-	if len(queries) > 5 {
-		queries = queries[:5]
+	queries = sanitizeExpandedQueries(queries, niche, 5)
+	if len(queries) == 0 {
+		queries = []string{niche}
 	}
 	return dedupeStrings(append([]string{niche}, queries...))
 }
@@ -148,15 +167,17 @@ func expandBuyerQueries(product, location string, ai AIConfig) []string {
 	system := `You are a B2B lead-generation strategist. The user SELLS a product (or runs a brand) and wants to find BUSINESSES THAT COULD BUY OR RESELL IT — their prospective clients/leads: retailers, stores, distributors, wholesalers, schools, libraries, gift shops, specialized shops, agencies, etc., depending on the product.
 Given the product and optional location, produce 4-6 web search queries that surface real business websites of those buyer types.
 Rules:
+- EVERY query MUST contain the product name or its key noun (e.g. "coloring books"), not just a generic buyer word like "gift shop". Never return bare words, dictionary queries, or free-content sites.
 - Include the location in each query when provided.
 - Write in the local language when the location suggests a non-English country (include native-language queries).
-- Prefer plain business-type queries ("independent bookstore", "gift shop", "toy store", "museum shop", "stationery shop") combined with the product or its category — not marketplace/wholesale wording.
+- Prefer concrete buyer-type queries ("independent bookstore coloring books", "toy store coloring books", "museum gift shop coloring books") combined with the product.
 - Exclude marketplaces and directories with negative terms where possible, e.g. -alibaba -amazon -etsy -walmart -yelp.
+- Add -printable -free -pages to exclude free coloring/download sites when the product is a book or printable.
 - Make 1-2 queries contact-oriented ("contact" / "email") so real contact pages rank.
 - Avoid directory/list article domains.
 - Return ONLY a JSON array of strings.`
 	user := fmt.Sprintf("Product: %s\nLocation: %s\nReturn 4-6 queries for businesses that would buy/resell this product.", product, firstNonEmpty(location, "(not specified)"))
-	raw, err := aiChat(ai, system, user, 500, 0.4, 60*time.Second)
+	raw, err := aiChat(ai, system, user, 500, 0.3, 60*time.Second)
 	if err != nil {
 		return buyerHeuristicQueries(product, location)
 	}
@@ -164,8 +185,9 @@ Rules:
 	if len(queries) == 0 {
 		queries = lineFallbackQueries(raw, 6)
 	}
-	if len(queries) > 6 {
-		queries = queries[:6]
+	queries = sanitizeExpandedQueries(queries, product, 6)
+	if len(queries) == 0 {
+		return buyerHeuristicQueries(product, location)
 	}
 	base := product
 	if location != "" {
@@ -288,7 +310,7 @@ type LeadReview struct {
 	Reason     string
 }
 
-func aiReviewLeads(leads []*Lead, ai AIConfig) map[string]LeadReview {
+func aiReviewLeads(leads []*Lead, ai AIConfig, niche string, buyers bool) map[string]LeadReview {
 	type item struct {
 		Email      string `json:"email"`
 		Site       string `json:"site"`
@@ -305,17 +327,35 @@ func aiReviewLeads(leads []*Lead, ai AIConfig) map[string]LeadReview {
 For each email, return ONLY a JSON array of objects:
 { "email": "...", "verdict": "personal" | "role" | "junk", "name": string or null, "role": string or null, "confidence": number 0-1, "reason": string }
 Rules:
-- "personal": a real individual's address (first.last@, first@, jdoe@, or a named free-mail address) belonging to a person at the business.
+- "personal": a real individual's address (first.last@, first@, jdoe@, or a named free-mail address) belonging to a person at a RELEVANT business.
 - "role": functional/business mailbox (info@, contact@, sales@, support@, hello@, admin@, noreply@, jobs@, etc.) — not wanted.
-- "junk": not a lead — developer/vendor artifact, third-party/unrelated domain, placeholder/test address.
+- "junk": not a lead — developer/vendor artifact, third-party/unrelated domain, placeholder/test address, or an unrelated website that does not match the requested niche/product.
 - Only use names/roles visible in context; do not invent.
 Return JSON array only.`
+	if strings.TrimSpace(niche) != "" {
+		if buyers {
+			system += fmt.Sprintf("\nNiche context: the user sells %q and wants businesses that could buy or resell it. Mark contacts from unrelated businesses or free-content/directory sites as junk.", niche)
+		} else {
+			system += fmt.Sprintf("\nNiche context: the user is looking for businesses in %q. Mark unrelated contacts as junk.", niche)
+		}
+	}
 	raw, err := aiChat(ai, system, string(data), 300+len(leads)*90, 0.1, 90*time.Second)
 	if err != nil {
 		return nil
 	}
 	parsed := parseJSONLoose(raw)
 	arr, ok := parsed.([]any)
+	if !ok {
+		if obj, ok := parsed.(map[string]any); ok {
+			for _, key := range []string{"leads", "results", "items", "reviews"} {
+				if a, ok := obj[key].([]any); ok {
+					arr = a
+					ok = true
+					break
+				}
+			}
+		}
+	}
 	if !ok {
 		return nil
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
 	"sync"
@@ -19,7 +20,7 @@ import (
 )
 
 const (
-	version    = "6.0.0"
+	version    = "6.1.0"
 	appName    = "LeadForge"
 	appCommand = "leadforge"
 )
@@ -28,9 +29,43 @@ const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 
 var schemeRe = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.\-]*://`)
 
-// runContext is replaced by main with a Ctrl+C-aware context. Keeping the
-// default as Background makes package-level tests and embedded use safe.
-var runContext = context.Background()
+// runContext is a Ctrl+C-aware context installed by beginRunContext. Keeping
+// the default as Background makes package-level tests and embedded use safe.
+var (
+	runContext = context.Background()
+	runCtxStop func()
+	runCtxMu   sync.Mutex
+)
+
+// beginRunContext installs a fresh Ctrl+C-aware context. Interactive sessions
+// call it before each action, so an interrupt during one run does not
+// permanently cancel every later run.
+func beginRunContext() {
+	runCtxMu.Lock()
+	defer runCtxMu.Unlock()
+	if runCtxStop != nil {
+		runCtxStop()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	runContext = ctx
+	runCtxStop = stop
+}
+
+func endRunContext() {
+	runCtxMu.Lock()
+	defer runCtxMu.Unlock()
+	if runCtxStop != nil {
+		runCtxStop()
+		runCtxStop = nil
+	}
+	runContext = context.Background()
+}
+
+func withRunContext(fn func()) {
+	beginRunContext()
+	defer endRunContext()
+	fn()
+}
 
 // One shared client keeps connections warm across crawls, verification checks,
 // search requests, and AI calls. The default transport only keeps two idle

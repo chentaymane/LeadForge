@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -190,6 +191,11 @@ func walkVcard(v any, fn func(string)) {
 
 // feedEmails reads the site's RSS/Atom feeds, which occasionally publish an
 // author or contact address, and collects author display names.
+var feedAuthorRes = []*regexp.Regexp{
+	regexp.MustCompile(`(?is)<dc:creator[^>]*>(?:<!\[CDATA\[)?\s*([^<\]]{3,60})`),
+	regexp.MustCompile(`(?is)<author[^>]*>\s*<name[^>]*>([^<]{3,60})</name>`),
+}
+
 func feedData(host string, timeout time.Duration) ([]SourceEmail, []PersonCandidate) {
 	var emails []SourceEmail
 	var people []PersonCandidate
@@ -207,10 +213,7 @@ func feedData(host string, timeout time.Duration) ([]SourceEmail, []PersonCandid
 				emails = append(emails, SourceEmail{Email: e, Source: src})
 			}
 		}
-		for _, re := range []*regexp.Regexp{
-			regexp.MustCompile(`(?is)<dc:creator[^>]*>(?:<!\[CDATA\[)?\s*([^<\]]{3,60})`),
-			regexp.MustCompile(`(?is)<author[^>]*>\s*<name[^>]*>([^<]{3,60})</name>`),
-		} {
+		for _, re := range feedAuthorRes {
 			for _, m := range re.FindAllStringSubmatch(body, -1) {
 				name := strings.TrimSpace(m[1])
 				if plausiblePersonName(name) && !seenName[name] {
@@ -231,14 +234,32 @@ func enrichSite(host string, timeout time.Duration) ([]SourceEmail, []PersonCand
 	if host == "" {
 		return emails, people
 	}
-	emails = append(emails, securityTxtEmails(host, timeout)...)
-	people = append(people, wpUserPeople(host, timeout)...)
-	if isSearchableHost(host) {
-		emails = append(emails, rdapEmails(host, minDuration(timeout, 8*time.Second))...)
-		feedEmails, feedPeople := feedData(host, timeout)
-		emails = append(emails, feedEmails...)
-		people = append(people, feedPeople...)
-	}
+	var secEmails, rdap []SourceEmail
+	var wpPeople, feedPeople []PersonCandidate
+	var feedEmails []SourceEmail
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		secEmails = securityTxtEmails(host, timeout)
+	}()
+	go func() {
+		defer wg.Done()
+		wpPeople = wpUserPeople(host, timeout)
+	}()
+	go func() {
+		defer wg.Done()
+		if isSearchableHost(host) {
+			rdap = rdapEmails(host, minDuration(timeout, 8*time.Second))
+			feedEmails, feedPeople = feedData(host, timeout)
+		}
+	}()
+	wg.Wait()
+	emails = append(emails, secEmails...)
+	emails = append(emails, rdap...)
+	emails = append(emails, feedEmails...)
+	people = append(people, wpPeople...)
+	people = append(people, feedPeople...)
 	return emails, people
 }
 

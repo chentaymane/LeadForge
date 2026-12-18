@@ -1,11 +1,9 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -28,6 +26,7 @@ func helpText() string {
                                                    Find businesses that could BUY/RESELL your product
   leadforge --url https://bookshop.com          Scrape one business website
   leadforge setup                        Configure your AI provider/API key
+  leadforge install                      Install the binary onto PATH so "leadforge" works anywhere
   leadforge providers                    List all supported AI providers & their key env vars
   leadforge config                       Show current configuration
   leadforge doctor                       Check local configuration and AI connectivity
@@ -118,7 +117,7 @@ func helpText() string {
 
 var boolFlags = map[string]bool{
 	"--no-probe": true, "--no-sitemap": true, "--no-js": true, "--respect-robots": true,
-	"--verify": true, "--strict": true, "--keep-off-domain": true, "--include-role": true,
+	"--verify": true, "--no-verify": true, "--strict": true, "--keep-off-domain": true, "--include-role": true,
 	"--include-directories": true, "--ai": true, "--no-ai": true, "--no-ai-queries": true,
 	"--no-ai-extract": true, "--no-ai-qa": true, "--buyers": true, "--menu": true,
 	"--interactive": true, "--quiet": true, "-q": true, "--json": true,
@@ -176,7 +175,7 @@ func parseArgs(args []string) *Options {
 			if !hasVal {
 				val = ""
 			}
-		} else if !hasVal {
+		} else if strings.HasPrefix(key, "-") && !hasVal {
 			if i+1 < len(args) {
 				i++
 				val = args[i]
@@ -259,6 +258,8 @@ func parseArgs(args []string) *Options {
 			}
 		case "--verify":
 			o.Verify = true
+		case "--no-verify":
+			o.Verify = false
 		case "--strict":
 			o.Strict = true
 		case "--keep-off-domain":
@@ -474,6 +475,7 @@ func runOptions(o *Options) {
 			} else {
 				logf("%s for: %s ...\n", cyan("Searching businesses"), bold(o.Niche))
 			}
+			coreTerms := meaningfulTerms(o.Niche)
 			var queries []string
 			if o.Buyers {
 				if ai.Enabled && o.AIQueries {
@@ -488,6 +490,10 @@ func runOptions(o *Options) {
 					logf("  %s expanding search queries ...\n", magenta("AI"))
 					queries = expandNicheQueries(o.Niche, ai)
 				}
+			}
+			queries = filterQueriesForTerms(queries, coreTerms)
+			if len(queries) == 0 {
+				queries = []string{o.Niche}
 			}
 			for _, q := range queries {
 				logf("  %s %s\n", dim("query:"), q)
@@ -525,6 +531,7 @@ func runOptions(o *Options) {
 			}
 			kept := 0
 			skippedDirs := 0
+			skippedIrrelevant := 0
 			seenHosts := map[string]bool{}
 			seenURLs := map[string]bool{}
 			for _, r := range merged {
@@ -533,6 +540,10 @@ func runOptions(o *Options) {
 				}
 				if !o.IncludeDirectories && isNonBusinessResult(r) {
 					skippedDirs++
+					continue
+				}
+				if !resultMatchesTerms(r, coreTerms) {
+					skippedIrrelevant++
 					continue
 				}
 				key := strings.TrimRight(r.URL, "/")
@@ -555,6 +566,9 @@ func runOptions(o *Options) {
 			}
 			if skippedDirs > 0 {
 				logf("%s\n", dim(fmt.Sprintf("  (filtered out %d directory/social/article result(s))", skippedDirs)))
+			}
+			if skippedIrrelevant > 0 {
+				logf("%s\n", dim(fmt.Sprintf("  (filtered out %d result(s) unrelated to the niche)", skippedIrrelevant)))
 			}
 			if kept == 0 {
 				logf("%s\n", yellow("  No business websites found; try a more specific niche query."))
@@ -1009,7 +1023,7 @@ func runOptions(o *Options) {
 				end = len(leads)
 			}
 			batch := leads[start:end]
-			review := aiReviewLeads(batch, ai)
+			review := aiReviewLeads(batch, ai, o.Niche, o.Buyers)
 			if review == nil {
 				reviewFailed = true
 				kept = append(kept, batch...)
@@ -1307,9 +1321,8 @@ func minDuration(a, b time.Duration) time.Duration {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	runContext = ctx
+	beginRunContext()
+	defer endRunContext()
 	args := os.Args[1:]
 	if len(args) > 0 {
 		first := strings.ToLower(args[0])
@@ -1332,6 +1345,12 @@ func main() {
 			printBanner("AI setup")
 			if err := setupWizard(o); err != nil {
 				fmt.Println(red("Fatal: " + err.Error()))
+				os.Exit(1)
+			}
+			return
+		case "install":
+			if err := runSelfInstall(args[1:]); err != nil {
+				fmt.Println(red("Install failed: " + err.Error()))
 				os.Exit(1)
 			}
 			return

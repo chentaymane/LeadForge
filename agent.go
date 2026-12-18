@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +93,7 @@ type agentState struct {
 	businesses map[string]*Business
 	failures   []SiteFailure
 	seeds      []string
+	coreTerms  []string
 	mu         sync.Mutex
 }
 
@@ -101,6 +103,7 @@ func newAgentState(o *Options, ai AIConfig) *agentState {
 		ai:         ai,
 		emails:     map[string]*Lead{},
 		businesses: map[string]*Business{},
+		coreTerms:  meaningfulTerms(o.Niche),
 	}
 }
 
@@ -287,22 +290,39 @@ func (s *agentState) summaryEmails(host string) []agentSummaryEmail {
 // ---------------------------------------------------------------------------
 
 func (s *agentState) toolSearchWeb(query string) string {
-	res, err := searchWeb(query, 8, time.Duration(s.o.TimeoutSec*float64(time.Second)))
+	res, err := searchWeb(query, 10, time.Duration(s.o.TimeoutSec*float64(time.Second)))
 	if err != nil {
 		return "Search error: " + err.Error()
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Query %q returned %d result(s):\n", query, len(res))
-	for i, r := range res {
-		if i >= 6 {
-			break
+	shown := 0
+	skipped := 0
+	candidates := []string{}
+	seenCandidate := map[string]bool{}
+	for _, r := range res {
+		if !s.o.IncludeDirectories && isNonBusinessResult(r) {
+			skipped++
+			continue
 		}
+		if !resultMatchesTerms(r, s.coreTerms) {
+			skipped++
+			continue
+		}
+		if shown >= 6 {
+			continue
+		}
+		shown++
 		title := truncateRunes(r.Title, 110)
 		snippet := truncateRunes(r.Snippet, 150)
 		fmt.Fprintf(&sb, "- %s | %s%s\n", title, r.URL, snippetSuffix(snippet))
+		host := hostKey(r.URL)
+		if isSearchableHost(host) && !isDirectoryURL(r.URL) && !seenCandidate[host] && len(candidates) < 5 {
+			seenCandidate[host] = true
+			candidates = append(candidates, host)
+		}
 		for _, email := range extractEmailsFromText(r.Title + " " + r.Snippet + " " + r.URL) {
 			email = strings.ToLower(email)
-			site := hostKey(r.URL)
+			site := host
 			if site == "" {
 				at := strings.LastIndex(email, "@")
 				if at > 0 {
@@ -314,6 +334,15 @@ func (s *agentState) toolSearchWeb(query string) string {
 				fmt.Fprintf(&sb, "  [extracted email: %s]\n", email)
 			}
 		}
+	}
+	if shown == 0 {
+		sb.WriteString("No relevant business results found. Try a more specific query with the niche or product keywords.\n")
+	}
+	if skipped > 0 {
+		fmt.Fprintf(&sb, "(filtered out %d directory/unrelated result(s))\n", skipped)
+	}
+	if len(candidates) > 0 {
+		fmt.Fprintf(&sb, "Candidate business websites to crawl_site: %s\n", strings.Join(candidates, ", "))
 	}
 	return sb.String()
 }
@@ -340,6 +369,7 @@ func (s *agentState) toolCrawlSite(rawurl string) string {
 		Sitemap:       s.o.Sitemap,
 		JS:            s.o.JS,
 		RespectRobots: s.o.RespectRobots,
+		Reader:        s.o.Reader,
 	}
 	site, err := crawlSite(u.String(), crawlOpts)
 	if err != nil {
@@ -426,12 +456,15 @@ func (s *agentState) toolCrawlSite(rawurl string) string {
 		}
 	}
 	if len(contactPages) > 0 {
-		i := 0
-		fmt.Fprintf(&b, "More pages worth deep checking:\n")
+		urls := make([]string, 0, len(contactPages))
 		for url := range contactPages {
+			urls = append(urls, url)
+		}
+		sort.Strings(urls)
+		fmt.Fprintf(&b, "More pages worth deep checking:\n")
+		for i, url := range urls {
 			fmt.Fprintf(&b, "- %s\n", url)
-			i++
-			if i >= 6 {
+			if i >= 5 {
 				break
 			}
 		}
@@ -468,8 +501,17 @@ func nameRoleSuffix(name, role string) string {
 
 func (s *agentState) toolFetchPage(rawurl string) string {
 	_, finalURL, html, err := fetchText(rawurl, time.Duration(s.o.TimeoutSec*float64(time.Second)), nil)
+	if (err != nil || html == "") && s.o.Reader {
+		_, rbody, rerr := fetchReader(rawurl, time.Duration(s.o.TimeoutSec*float64(time.Second)))
+		if rerr == nil && rbody != "" {
+			finalURL, html, err = rawurl, rbody, nil
+		}
+	}
 	if err != nil {
 		return "Fetch failed: " + err.Error()
+	}
+	if finalURL == "" {
+		finalURL = rawurl
 	}
 	host := hostKey(finalURL)
 	newEmails, found := s.harvestPage(finalURL, host, html)
@@ -479,7 +521,7 @@ func (s *agentState) toolFetchPage(rawurl string) string {
 		if i >= 10 {
 			break
 		}
-		fmt.Fprintf(&b, "- %s\n", e.Email)
+		fmt.Fprintf(&b, "- %s%s\n", e.Email, nameRoleSuffix(e.Name, e.Role))
 	}
 	people := extractPersonCandidates(html)
 	if len(people) > 0 {
@@ -488,7 +530,10 @@ func (s *agentState) toolFetchPage(rawurl string) string {
 		for _, p := range people {
 			if p.Name != "" && !seen[p.Name] {
 				seen[p.Name] = true
-				lines = append(lines, "- "+p.Name+firstNonEmpty(" ("+p.Role+")", ""))
+				lines = append(lines, "- "+p.Name)
+				if p.Role != "" {
+					lines[len(lines)-1] += " (" + p.Role + ")"
+				}
 			}
 			if len(lines) >= 6 {
 				break
@@ -574,6 +619,48 @@ func (s *agentState) toolDeepPerson(name, domain string) string {
 	return b.String()
 }
 
+type guessCandidateResult struct {
+	email   string
+	res     VerifyResult
+	smtp    SMTPResult
+	hasSMTP bool
+	proven  bool
+	proof   string
+	status  string
+	kept    bool
+}
+
+func (s *agentState) markPatternLead(email string, res VerifyResult, proof string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.emails[email]
+	if l == nil {
+		return
+	}
+	mxValid := res.MXValid
+	verified := res.Verified
+	l.MXValid = &mxValid
+	l.Verified = &verified
+	l.Gravatar = res.Gravatar
+	l.SMTP = proof
+	note := "pattern guess"
+	switch proof {
+	case "valid":
+		note += " confirmed by SMTP RCPT"
+	case "gravatar":
+		note += " matched to a Gravatar profile"
+	default:
+		note += " (unverified — verify before outreach)"
+	}
+	if !containsString(l.Context, note) {
+		l.Context = append(l.Context, note)
+	}
+}
+
+// toolGuessPatterns generates name/domain patterns and only keeps candidates
+// with real proof (SMTP RCPT acceptance or a Gravatar profile). Unproven
+// patterns are never promoted to leads unless --guess-unverified is set, and
+// even then only a single best candidate per person is kept and marked.
 func (s *agentState) toolGuessPatterns(name, domain string) string {
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	domain = strings.TrimPrefix(domain, "https://")
@@ -590,65 +677,120 @@ func (s *agentState) toolGuessPatterns(name, domain string) string {
 	if len(candidates) > 12 {
 		candidates = candidates[:12]
 	}
-	var mu sync.Mutex
-	resMap := map[string]VerifyResult{}
-	mapPool(candidates, 5, func(email string) {
-		isNew, _ := s.addEmail(email, domain, "pattern:"+name, false, true, name, "")
-		if !isNew {
-			mu.Lock()
-			resMap[email] = VerifyResult{}
-			mu.Unlock()
-			return
-		}
-		res := s.verifyLead(email)
-		mu.Lock()
-		resMap[email] = res
-		mu.Unlock()
-	})
-	var b strings.Builder
-	fmt.Fprintf(&b, "Generated and verified %d candidate patterns for %s@%s:\n", len(candidates), name, domain)
-	for i, email := range candidates {
-		res := resMap[email]
-		status := "unverified"
-		if res.MXValid {
-			status = "mx_ok"
-			if res.Verified {
-				status = "verified"
+	timeout := time.Duration(s.o.TimeoutSec * float64(time.Second))
+	if timeout <= 0 || timeout > 6*time.Second {
+		timeout = 6 * time.Second
+	}
+	results := make([]guessCandidateResult, len(candidates))
+	mapPool(candidates, 4, func(email string) {
+		idx := 0
+		for i, c := range candidates {
+			if c == email {
+				idx = i
+				break
 			}
 		}
-		gravatar := ""
-		if res.Gravatar != nil && *res.Gravatar {
-			gravatar = "+gravatar"
+		s.mu.Lock()
+		_, already := s.emails[email]
+		s.mu.Unlock()
+		if already {
+			results[idx] = guessCandidateResult{email: email, status: "already-collected"}
+			return
 		}
-		fmt.Fprintf(&b, "- %s [%s%s]\n", email, status, gravatar)
-		if i >= 11 {
+		res := verifyEmail(email, timeout)
+		gr := res.Gravatar != nil && *res.Gravatar
+		out := guessCandidateResult{email: email, res: res}
+		if s.o.SMTP {
+			out.smtp = verifySMTP(email, timeout)
+			out.hasSMTP = true
+		}
+		switch {
+		case out.hasSMTP && out.smtp.Status == "valid":
+			out.proven, out.proof, out.status = true, "valid", "smtp-verified"
+		case gr:
+			out.proven, out.proof, out.status = true, "gravatar", "gravatar-matched"
+		case out.hasSMTP && out.smtp.Status == "invalid":
+			out.status = "mailbox-rejected"
+		case out.hasSMTP && out.smtp.Status == "catchall":
+			out.status = "catchall-unconfirmed"
+		case res.MXValid:
+			out.status = "mx-only-unconfirmed"
+		default:
+			out.status = "no-mail-server"
+		}
+		if out.proven {
+			if isNew, _ := s.addEmail(email, domain, "pattern:"+name, false, true, name, ""); isNew {
+				out.kept = true
+				s.markPatternLead(email, res, out.proof)
+			}
+		}
+		results[idx] = out
+	})
+	// If nothing was proven, optionally keep only the single most likely
+	// pattern, clearly marked as unverified.
+	anyKept := false
+	for _, r := range results {
+		if r.kept {
+			anyKept = true
 			break
 		}
+	}
+	if !anyKept && s.o.GuessUnverified && len(candidates) > 0 {
+		best := candidates[0]
+		for i := range results {
+			if results[i].email == best && results[i].status != "already-collected" {
+				if isNew, _ := s.addEmail(best, domain, "pattern:"+name, false, true, name, ""); isNew {
+					s.markPatternLead(best, results[i].res, "unknown")
+					results[i].kept = true
+					results[i].status = "unverified-best-guess"
+				}
+				break
+			}
+		}
+	}
+	var b strings.Builder
+	keptCount := 0
+	for _, r := range results {
+		if r.kept {
+			keptCount++
+		}
+	}
+	fmt.Fprintf(&b, "Checked %d candidate patterns for %s@%s (%d kept):\n", len(candidates), name, domain, keptCount)
+	for _, r := range results {
+		marker := ""
+		if r.kept {
+			marker = " [KEPT]"
+		}
+		fmt.Fprintf(&b, "- %s [%s]%s\n", r.email, r.status, marker)
+	}
+	if keptCount == 0 {
+		b.WriteString("No pattern could be proven (SMTP/Gravatar). Do not report guessed addresses as verified.")
 	}
 	return b.String()
 }
 
-const agentSystemPrompt = `You are an AUTONOMOUS EMAIL AGENT for lead generation. Goal: find PERSONAL email addresses of real people (owners, founders, managers, staff) at businesses. NO business/role inboxes (info@, contact@, sales@, support@, hello@, admin@, noreply@) unless no personal address exists.
+const agentSystemPrompt = `You are an AUTONOMOUS EMAIL AGENT for lead generation. Goal: find PERSONAL email addresses of real people (owners, founders, managers, staff) at relevant businesses. NO business/role inboxes (info@, contact@, sales@, support@, hello@, admin@, noreply@) as leads.
 
 You act by returning EXACTLY ONE JSON action per turn. Do NOT write free text. Tools do the real fetching and verification for you. Never invent email addresses yourself — only tools produce emails.
 
 Available actions (return exactly one):
-{"action":"search_web","query":"..."} — web search for businesses/pages/emails.
+{"action":"search_web","query":"..."} — web search for relevant businesses/pages/emails. Results are already filtered for directories and niche relevance; the tool lists candidate business domains to crawl.
 {"action":"crawl_site","url":"https://..."} — deep-crawl a business website (contact/about/team pages, sitemaps, JS) and extract emails + business info + people.
 {"action":"fetch_page","url":"https://..."} — fetch a specific page (e.g. a single contact/team page discovered earlier).
-{"action":"deep_person","name":"Full Name","domain":"business.com"} — many targeted searches for a person's real email (gmail/outlook/domain).
-{"action":"guess_patterns","name":"Full Name","domain":"business.com"} — generate email patterns for a person (first.last@, f.last@, first@) AND verify them (MX + Gravatar). Use ONLY when you really learned the person's name and domain.
+{"action":"deep_person","name":"Full Name","domain":"business.com"} — targeted searches for a person's real email (gmail/outlook/domain).
+{"action":"guess_patterns","name":"Full Name","domain":"business.com"} — generate email patterns for a person (first.last@, f.last@, first@) AND verify them. Only proven patterns are kept as leads. Use ONLY when you learned both a person's name and their business domain.
 {"action":"verify_email","email":"..."} — verify one email (MX + Gravatar).
 {"action":"done","summary":"..."} — you have enough personal emails (or exhausted reasonable options), stop and summarize findings with names + roles.
 
 Strategy:
-1. Find business website(s) with search_web (or crawl provided URLs directly).
-2. crawl_site each promising business. Read personal_emails + people identified.
-3. For important people with no visible personal email: deep_person first, then guess_patterns (patterns are marked as guesses).
-4. Verify any unsure email. Prefer people with person_name/role attached.
-5. When you have useful leads, use done with a summary.
+1. Use the provided websites first; otherwise use search_web to find relevant business sites, then crawl_site the candidate domains it returns.
+2. crawl_site each promising business. Read personal emails + people identified + deeper contact/team page links.
+3. For important people with no visible personal email: deep_person first, then guess_patterns. Only report patterns the tool marked KEPT.
+4. Verify any unsure email. Prefer people with name/role attached.
+5. Skip websites that are directories, social media, marketplaces, free-content sites, or unrelated to the niche/product.
+6. Every tool result ends with a [STATE] line showing progress. Stop early with done once you have several strong personal leads; do not burn steps on one dead site.
 
-Keep steps focused; do not repeat the same query twice. Work efficiently.`
+Keep steps focused; never repeat an action or query you already tried. Work efficiently.`
 
 func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*Lead, businesses map[string]*Business, failures []SiteFailure) {
 	state := newAgentState(o, ai)
@@ -657,7 +799,11 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 	task := ""
 	if o.Niche != "" {
 		if o.Buyers {
-			task = fmt.Sprintf("Product: %q. Find businesses that could BUY or RESELL this product%s and get PERSONAL emails of their owners/staff.", o.Niche, firstNonEmpty(" in "+o.Location, ""))
+			where := ""
+			if o.Location != "" {
+				where = " in " + o.Location
+			}
+			task = fmt.Sprintf("Product: %q. Find businesses that could BUY or RESELL this product%s and get PERSONAL emails of their owners/staff.", o.Niche, where)
 		} else {
 			task = fmt.Sprintf("Niche: %q. Find businesses in this niche and get PERSONAL emails of their owners/staff.", o.Niche)
 		}
@@ -752,6 +898,7 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 		if len(obs) > 6000 {
 			obs = obs[:6000] + "\n...(truncated)"
 		}
+		obs += "\n" + state.stateSummary(step, maxSteps)
 		msgs = append(msgs, ChatMessage{Role: "user", Content: "TOOL RESULT (" + action + "):\n" + obs})
 	}
 	if !completed {
@@ -765,6 +912,15 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 		state.logf("  %s %s\n", magenta("Summary:"), summary)
 	}
 	return state.seeds, state.emails, state.businesses, state.failures
+}
+
+func (s *agentState) stateSummary(step, maxSteps int) string {
+	s.mu.Lock()
+	sites := len(s.businesses)
+	totalEmails := len(s.emails)
+	s.mu.Unlock()
+	personal := len(s.summaryEmails(""))
+	return fmt.Sprintf("[STATE] step=%d/%d sites_crawled=%d personal_emails=%d total_emails=%d", step, maxSteps, sites, personal, totalEmails)
 }
 
 func agentActionKey(action string, parsed map[string]any) string {

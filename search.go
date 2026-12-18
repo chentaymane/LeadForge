@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // blockedEngines remembers search engines that returned a challenge/empty
@@ -53,6 +54,129 @@ var directoryDomains = map[string]bool{
 var listicleRe = regexp.MustCompile(`(?i)\b(best|top\s*\d+|top\s+[a-z]+|guide|ranking|ranked|reviews?\s+of|comparison|\d+\s+(best|great|amazing|top))\b`)
 var blogPathRe = regexp.MustCompile(`(?i)/(blog|news|article|articles|guides?|magazine|culture|stories|wiki)\b`)
 var contentTitleRe = regexp.MustCompile(`(?i)\b(definition|meaning|dictionary|wikipedia|wiki|how\s+to|tutorial|lyrics|recipe|free\s+(?:online|printable|coloring\s+pages?)|printable\s+coloring|download\s+(?:free|pdf))\b`)
+var freeContentRe = regexp.MustCompile(`(?i)(free\s+(?:online\s+|printable\s+|coloring\s+|colouring\s+)?(?:coloring|colouring|printables?|pages?|sheets?|downloads?)|online\s+coloring|coloring\s+pages?|colouring\s+pages?|coloring\s+games?|printables?|coloriage\s+gratuit|à\s+imprimer)`)
+var freeContentPathRe = regexp.MustCompile(`(?i)/(free[-_]?)?(coloring|colouring)[-_]pages?/|/(free[-_]?)?printables?/|/coloriages?[-_]gratuits?/`)
+
+var searchStopWords = map[string]bool{
+	"the": true, "and": true, "for": true, "with": true, "from": true, "near": true, "into": true,
+	"that": true, "this": true, "your": true, "you": true, "are": true, "our": true, "their": true,
+	"shop": true, "shops": true, "store": true, "stores": true,
+	"buy": true, "buyer": true, "buyers": true, "sell": true, "seller": true, "sellers": true,
+	"wholesale": true, "supplier": true, "suppliers": true, "distributor": true, "distributors": true,
+	"retailer": true, "retailers": true, "contact": true, "email": true, "emails": true, "mail": true,
+	"best": true, "top": true, "guide": true, "list": true, "online": true, "cheap": true, "local": true,
+	"de": true, "du": true, "des": true, "la": true, "le": true, "les": true, "et": true, "en": true,
+	"au": true, "aux": true, "pour": true, "dans": true, "sur": true, "avec": true, "par": true,
+	"un": true, "une": true,
+}
+
+// meaningfulTerms extracts the distinctive words of a niche/product query,
+// dropping generic words like "shop", "supplier" or "contact". They are used
+// to keep search results that actually match the user's niche.
+func meaningfulTerms(s string) []string {
+	var terms []string
+	seen := map[string]bool{}
+	var word []rune
+	flush := func() {
+		if len(word) == 0 {
+			return
+		}
+		t := strings.ToLower(string(word))
+		word = word[:0]
+		if len([]rune(t)) < 3 || searchStopWords[t] || seen[t] {
+			return
+		}
+		seen[t] = true
+		terms = append(terms, t)
+	}
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			word = append(word, r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return terms
+}
+
+func termVariants(term string) []string {
+	out := []string{term}
+	add := func(v string) {
+		for _, x := range out {
+			if x == v {
+				return
+			}
+		}
+		out = append(out, v)
+	}
+	if len(term) > 3 && strings.HasSuffix(term, "s") {
+		add(strings.TrimSuffix(term, "s"))
+	}
+	if len(term) > 5 && strings.HasSuffix(term, "ing") {
+		if stem := strings.TrimSuffix(term, "ing"); len(stem) >= 3 {
+			add(stem)
+		}
+	}
+	if strings.Contains(term, "color") {
+		add(strings.ReplaceAll(term, "color", "colour"))
+	}
+	if strings.Contains(term, "colour") {
+		add(strings.ReplaceAll(term, "colour", "color"))
+	}
+	return out
+}
+
+func textMatchesTerms(text string, terms []string) bool {
+	low := strings.ToLower(text)
+	for _, term := range terms {
+		for _, variant := range termVariants(term) {
+			if variant != "" && strings.Contains(low, variant) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func resultMatchesTerms(r SearchResult, terms []string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	return textMatchesTerms(r.Title+" "+r.Snippet+" "+r.URL, terms)
+}
+
+func queryMatchesTerms(query string, terms []string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	return textMatchesTerms(query, terms)
+}
+
+func filterQueriesForTerms(queries []string, terms []string) []string {
+	if len(terms) == 0 {
+		return queries
+	}
+	var out []string
+	for _, q := range queries {
+		if queryMatchesTerms(q, terms) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+var (
+	ddgAnchorRe   = regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
+	ddgClassRe    = regexp.MustCompile(`(?i)class\s*=\s*["'][^"']*result__a`)
+	ddgHrefRe     = regexp.MustCompile(`(?i)href\s*=\s*["']([^"']+)["']`)
+	ddgSnippetRe  = regexp.MustCompile(`(?is)class\s*=\s*["'][^"']*result__snippet[^"']*["'][^>]*>(.*?)</`)
+	ddgLiteClass  = regexp.MustCompile(`(?i)class\s*=\s*['"][^'"]*result-link`)
+	ddgLiteHref   = regexp.MustCompile(`(?i)href\s*=\s*['"]([^'"]+)['"]`)
+	ddgLiteSnippe = regexp.MustCompile(`(?is)class=['"]result-snippet['"][^>]*>(.*?)</td>`)
+	bingResultRe  = regexp.MustCompile(`(?is)<li class="b_algo"[\s\S]*?<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>([\s\S]*?)</li>`)
+	bingSnippetRe = regexp.MustCompile(`(?is)<p[^>]*>(.*?)</p>`)
+)
 
 func isDirectoryURL(rawurl string) bool {
 	h := hostKey(rawurl)
@@ -77,8 +201,14 @@ func isNonBusinessResult(r SearchResult) bool {
 	if contentTitleRe.MatchString(r.Title) {
 		return true
 	}
-	if u, err := url.Parse(r.URL); err == nil && blogPathRe.MatchString(strings.ToLower(u.Path)) {
+	if freeContentRe.MatchString(r.Title + " " + r.Snippet) {
 		return true
+	}
+	if u, err := url.Parse(r.URL); err == nil {
+		p := strings.ToLower(u.Path)
+		if blogPathRe.MatchString(p) || freeContentPathRe.MatchString(p) {
+			return true
+		}
 	}
 	return false
 }
@@ -96,22 +226,18 @@ func decodeDuckRedirect(href string) string {
 }
 
 func parseDDGHTML(html string, limit int) []SearchResult {
-	anchorRe := regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
-	classRe := regexp.MustCompile(`(?i)class\s*=\s*["'][^"']*result__a`)
-	hrefRe := regexp.MustCompile(`(?i)href\s*=\s*["']([^"']+)["']`)
-	snippetRe := regexp.MustCompile(`(?is)class\s*=\s*["'][^"']*result__snippet[^"']*["'][^>]*>(.*?)</`)
 	var out []SearchResult
 	seen := map[string]bool{}
-	for _, loc := range anchorRe.FindAllStringSubmatchIndex(html, -1) {
+	for _, loc := range ddgAnchorRe.FindAllStringSubmatchIndex(html, -1) {
 		if len(out) >= limit {
 			break
 		}
 		attrs := html[loc[2]:loc[3]]
 		label := html[loc[4]:loc[5]]
-		if !classRe.MatchString(attrs) {
+		if !ddgClassRe.MatchString(attrs) {
 			continue
 		}
-		hm := hrefRe.FindStringSubmatch(attrs)
+		hm := ddgHrefRe.FindStringSubmatch(attrs)
 		if hm == nil {
 			continue
 		}
@@ -131,7 +257,7 @@ func parseDDGHTML(html string, limit int) []SearchResult {
 			windowEnd = len(html)
 		}
 		snippet := ""
-		if sm := snippetRe.FindStringSubmatch(html[loc[0]:windowEnd]); sm != nil {
+		if sm := ddgSnippetRe.FindStringSubmatch(html[loc[0]:windowEnd]); sm != nil {
 			snippet = stripTags(sm[1])
 		}
 		out = append(out, SearchResult{URL: u.String(), Title: title, Snippet: snippet})
@@ -140,22 +266,18 @@ func parseDDGHTML(html string, limit int) []SearchResult {
 }
 
 func parseDDGLite(html string, limit int) []SearchResult {
-	anchorRe := regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
-	classRe := regexp.MustCompile(`(?i)class\s*=\s*['"][^'"]*result-link`)
-	hrefRe := regexp.MustCompile(`(?i)href\s*=\s*['"]([^'"]+)['"]`)
-	snippetRe := regexp.MustCompile(`(?is)class=['"]result-snippet['"][^>]*>(.*?)</td>`)
 	var out []SearchResult
 	seen := map[string]bool{}
-	for _, loc := range anchorRe.FindAllStringSubmatchIndex(html, -1) {
+	for _, loc := range ddgAnchorRe.FindAllStringSubmatchIndex(html, -1) {
 		if len(out) >= limit {
 			break
 		}
 		attrs := html[loc[2]:loc[3]]
 		label := html[loc[4]:loc[5]]
-		if !classRe.MatchString(attrs) {
+		if !ddgLiteClass.MatchString(attrs) {
 			continue
 		}
-		hm := hrefRe.FindStringSubmatch(attrs)
+		hm := ddgLiteHref.FindStringSubmatch(attrs)
 		if hm == nil {
 			continue
 		}
@@ -174,7 +296,7 @@ func parseDDGLite(html string, limit int) []SearchResult {
 			windowEnd = len(html)
 		}
 		snippet := ""
-		if sm := snippetRe.FindStringSubmatch(html[loc[1]:windowEnd]); sm != nil {
+		if sm := ddgLiteSnippe.FindStringSubmatch(html[loc[1]:windowEnd]); sm != nil {
 			snippet = stripTags(sm[1])
 		}
 		out = append(out, SearchResult{URL: u.String(), Title: stripTags(label), Snippet: snippet})
@@ -201,11 +323,9 @@ func decodeBingURL(href string) string {
 }
 
 func parseBingWeb(html string, limit int) []SearchResult {
-	re := regexp.MustCompile(`(?is)<li class="b_algo"[\s\S]*?<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>([\s\S]*?)</li>`)
-	pRe := regexp.MustCompile(`(?is)<p[^>]*>(.*?)</p>`)
 	var out []SearchResult
 	seen := map[string]bool{}
-	for _, m := range re.FindAllStringSubmatch(html, -1) {
+	for _, m := range bingResultRe.FindAllStringSubmatch(html, -1) {
 		if len(out) >= limit {
 			break
 		}
@@ -223,7 +343,7 @@ func parseBingWeb(html string, limit int) []SearchResult {
 		}
 		seen[key] = true
 		snippet := ""
-		if sm := pRe.FindStringSubmatch(m[3]); sm != nil {
+		if sm := bingSnippetRe.FindStringSubmatch(m[3]); sm != nil {
 			snippet = stripTags(sm[1])
 		}
 		out = append(out, SearchResult{URL: u.String(), Title: stripTags(m[2]), Snippet: snippet})

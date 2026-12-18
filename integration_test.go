@@ -43,6 +43,69 @@ func runCLI(t *testing.T, env []string, args ...string) (string, error) {
 	return string(out), err
 }
 
+func TestParseArgsPositionalDoesNotSwallowFlags(t *testing.T) {
+	o := parseArgs([]string{
+		"yoga studios Lyon",
+		"--format", "csv,json",
+		"--out", "custom",
+		"--out-dir", "/tmp/out",
+	})
+	if o.Niche != "yoga studios Lyon" {
+		t.Fatalf("positional niche not captured: %q", o.Niche)
+	}
+	if o.Format != "csv,json" || o.Out != "custom" || o.OutDir != "/tmp/out" {
+		t.Fatalf("flags after positional were swallowed: format=%q out=%q outDir=%q", o.Format, o.Out, o.OutDir)
+	}
+
+	o = parseArgs([]string{
+		"--buyers", "--niche", "coloring books", "--limit", "5", "--max-pages", "2",
+		"--no-verify", "--delay", "0", "--format", "json,csv", "--out", "color-buyers",
+		"--out-dir", "/tmp/live-color",
+	})
+	if o.DelayMs != 0 || o.Format != "json,csv" || o.Out != "color-buyers" || o.OutDir != "/tmp/live-color" || o.Verify || len(o.Names) != 0 {
+		t.Fatalf("unexpected parse result: delay=%d format=%q out=%q outDir=%q verify=%v names=%v", o.DelayMs, o.Format, o.Out, o.OutDir, o.Verify, o.Names)
+	}
+}
+
+func TestPathContainsDir(t *testing.T) {
+	root := t.TempDir()
+	d1 := filepath.Join(root, "one", "bin")
+	d2 := filepath.Join(root, "two", "bin")
+	pathEnv := d1 + string(os.PathListSeparator) + d2
+	if !pathContainsDir(pathEnv, d2) {
+		t.Errorf("expected %s to be on PATH %s", d2, pathEnv)
+	}
+	if !pathContainsDir(pathEnv, d2+string(os.PathSeparator)) {
+		t.Errorf("trailing separator should still match")
+	}
+	if pathContainsDir(pathEnv, filepath.Join(root, "missing")) {
+		t.Errorf("unexpected PATH match")
+	}
+}
+
+func TestInstallCommandCopiesBinary(t *testing.T) {
+	dir := t.TempDir()
+	out, err := runCLI(t, nil, "install", "--dir", dir, "--no-modify-path")
+	if err != nil {
+		t.Fatalf("install failed: %v\n%s", err, out)
+	}
+	target := filepath.Join(dir, installBinaryName())
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("installed binary missing at %s: %v\n%s", target, err, out)
+	}
+	if fi.Size() == 0 {
+		t.Fatalf("installed binary is empty")
+	}
+	verOut, err := exec.Command(target, "--version").CombinedOutput()
+	if err != nil {
+		t.Fatalf("installed binary is not runnable: %v\n%s", err, verOut)
+	}
+	if strings.TrimSpace(string(verOut)) != version {
+		t.Errorf("installed --version = %q, want %q", strings.TrimSpace(string(verOut)), version)
+	}
+}
+
 func TestClassificationPersonalOnly(t *testing.T) {
 	roles := []string{"info@acme.com", "contact@acme.com", "sales@acme.com", "support@acme.com", "hello@acme.com", "noreply@acme.com", "admin@acme.com"}
 	for _, e := range roles {

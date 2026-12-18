@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 6.1.0 — 2026-12-18
 
+- Fixed CLI parsing so positional arguments no longer swallow the following option flags; added `--no-verify`.
+- Rebranded the terminal banner to LeadForge with a live animated gradient; added `install.sh`, `install.ps1`, Makefile install targets, and a `leadforge install` command that places the binary on PATH for global use (bash, zsh, fish, and Windows user PATH).
+- Improved interactive UX: boxed menus, back/quit hints, run summary with confirmation, AI setup guard for agent mode, per-run Ctrl+C reset, and a pause prompt after runs.
+- Fixed lead `category` leaking the email kind, and populated business categories from JSON-LD schema types.
+- Smarter search/AI: niche relevance and free-content filtering, sanitized AI query expansion, niche-aware AI lead review, and agent search candidate suggestions with progress state.
+- Agent `guess_patterns` now keeps only SMTP/Gravatar-proven patterns instead of adding every candidate.
+- Fixed social link detection matching vendor domains (`convertbox.com`) as `x.com`; reject free-mail placeholder addresses such as `john.doe@gmail.com`.
+- Removed leftover diagnostic artifacts and manual diagnostic test files.
 - Renamed the product to LeadForge while preserving `mail-scraper` compatibility.
 - Added migration-safe configuration and `LEADFORGE_*` environment variables.
 - Added Ctrl+C cancellation for crawl and AI requests.

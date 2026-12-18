@@ -151,6 +151,19 @@ var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 var h1Re = regexp.MustCompile(`(?is)<h1[^>]*>(.*?)</h1>`)
 var ldScriptRe = regexp.MustCompile(`(?is)<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>`)
 var telHrefRe = regexp.MustCompile(`(?i)href\s*=\s*["']tel:([^"']+)["']`)
+var titleSplitRe = regexp.MustCompile(`\s+[-|–—·]\s+`)
+var orgLDTypeRe = regexp.MustCompile(`(?i)Organization|LocalBusiness|Store|Corporation|Restaurant|ProfessionalService|BookStore`)
+var genericLDTypes = map[string]bool{
+	"Organization": true, "LocalBusiness": true, "Corporation": true, "Store": true,
+	"Thing": true, "OnlineBusiness": true, "WebSite": true, "Place": true,
+}
+var socialPatterns = map[string]*regexp.Regexp{
+	"linkedin":  regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*linkedin\.com/(?:company|in|school)/[^"'\s<)]+`),
+	"facebook":  regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*facebook\.com/[^"'\s<)]+`),
+	"instagram": regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*instagram\.com/[^"'\s<)]+`),
+	"x":         regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*(?:twitter|x)\.com/[^"'\s<)]+`),
+	"youtube":   regexp.MustCompile(`(?i)https?://(?:[a-z0-9-]+\.)*youtube\.com/(?:c/|channel/|@)?[^"'\s<)]+`),
+}
 
 func linkPriority(linkURL, text string) int {
 	hay := strings.ToLower(linkURL + " " + text)
@@ -715,8 +728,7 @@ func extractBusinessInfo(html string) BusinessInfo {
 	}
 	name := ogSite
 	if name == "" && titleText != "" {
-		splitRe := regexp.MustCompile(`\s+[-|–—·]\s+`)
-		name = strings.TrimSpace(splitRe.Split(titleText, -1)[0])
+		name = strings.TrimSpace(titleSplitRe.Split(titleText, -1)[0])
 	}
 	if name == "" {
 		name = h1Text
@@ -740,8 +752,16 @@ func extractBusinessInfo(html string) BusinessInfo {
 					}
 				}
 			}
-			if !regexp.MustCompile(`(?i)Organization|LocalBusiness|Store|Corporation|Restaurant|ProfessionalService|BookStore`).MatchString(tStr) {
+			if !orgLDTypeRe.MatchString(tStr) {
 				return
+			}
+			if info.Category == "" {
+				for _, token := range strings.Fields(tStr) {
+					if !genericLDTypes[token] {
+						info.Category = truncateRunes(token, 60)
+						break
+					}
+				}
 			}
 			if n, ok := node["name"].(string); ok && strings.TrimSpace(n) != "" {
 				if info.Name == "" || len(info.Name) < 8 {
@@ -790,13 +810,6 @@ func extractBusinessInfo(html string) BusinessInfo {
 		}
 	}
 
-	socialPatterns := map[string]*regexp.Regexp{
-		"linkedin":  regexp.MustCompile(`(?i)https?://(?:[a-z]{2,3}\.)?linkedin\.com/(?:company|in)/[^"'\s<)]+`),
-		"facebook":  regexp.MustCompile(`(?i)https?://[^"'\s<)]*facebook\.com/[^"'\s<)]+`),
-		"instagram": regexp.MustCompile(`(?i)https?://[^"'\s<)]*instagram\.com/[^"'\s<)]+`),
-		"x":         regexp.MustCompile(`(?i)https?://(?:[^"'\s<)]*twitter\.com|[^"'\s<)]*x\.com)/[^"'\s<)]+`),
-		"youtube":   regexp.MustCompile(`(?i)https?://[^"'\s<)]*youtube\.com/(?:c/|channel/|@)?[^"'\s<)]+`),
-	}
 	for k, re := range socialPatterns {
 		if m := re.FindString(html); m != "" {
 			u := cleanSocialURL(m)

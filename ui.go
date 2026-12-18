@@ -3,27 +3,143 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var logoLines = []string{
-	"  __  __       _ _    ____                           ",
-	" |  \\/  | __ _(_) |  / ___|  ___ _ __ __ _ _ __   ___ _ __ ",
-	" | |\\/| |/ _` | | |  \\___ \\ / __| '__/ _` | '_ \\ / _ \\ '__|",
-	" | |  | | (_| | | |   ___) | (__| | | (_| | |_) |  __/ |   ",
-	" |_|  |_|\\__,_|_|_|  |____/ \\___|_|  \\__,_| .__/ \\___|_|   ",
-	"                                          |_|              ",
+	"  ██╗     ███████╗ █████╗ ██████╗ ███████╗ ██████╗ ██████╗  ██████╗ ███████╗",
+	"  ██║     ██╔════╝██╔══██╗██╔══██╗██╔════╝██╔═══██╗██╔══██╗██╔════╝ ██╔════╝",
+	"  ██║     █████╗  ███████║██║  ██║█████╗  ██║   ██║██████╔╝██║  ███╗█████╗  ",
+	"  ██║     ██╔══╝  ██╔══██║██║  ██║██╔══╝  ██║   ██║██╔══██╗██║   ██║██╔══╝  ",
+	"  ███████╗███████╗██║  ██║██████╔╝██║     ╚██████╔╝██║  ██║╚██████╔╝███████╗",
+	"  ╚══════╝╚══════╝╚═╝  ╚═╝╚═════╝ ╚═╝      ╚═════╝ ╚═╝  ╚═╝ ╚═════╝ ╚══════╝",
+}
+
+func supportsTrueColor() bool {
+	ct := strings.ToLower(os.Getenv("COLORTERM"))
+	if strings.Contains(ct, "truecolor") || strings.Contains(ct, "24bit") {
+		return true
+	}
+	term := strings.ToLower(os.Getenv("TERM"))
+	for _, marker := range []string{"truecolor", "24bit", "direct", "kitty", "alacritty", "wezterm", "ghostty", "iterm"} {
+		if strings.Contains(term, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func hsvToRGB(h, s, v float64) (int, int, int) {
+	h = math.Mod(h, 1)
+	if h < 0 {
+		h++
+	}
+	i := int(h * 6)
+	f := h*6 - float64(i)
+	p := v * (1 - s)
+	q := v * (1 - f*s)
+	t := v * (1 - (1-f)*s)
+	var r, g, b float64
+	switch i % 6 {
+	case 0:
+		r, g, b = v, t, p
+	case 1:
+		r, g, b = q, v, p
+	case 2:
+		r, g, b = p, v, t
+	case 3:
+		r, g, b = p, q, v
+	case 4:
+		r, g, b = t, p, v
+	default:
+		r, g, b = v, p, q
+	}
+	return int(r*255 + 0.5), int(g*255 + 0.5), int(b*255 + 0.5)
+}
+
+func ansiForeground(r, g, b int, trueColor bool) string {
+	if trueColor {
+		return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", r, g, b)
+	}
+	ri := int(math.Round(float64(r) / 255 * 5))
+	gi := int(math.Round(float64(g) / 255 * 5))
+	bi := int(math.Round(float64(b) / 255 * 5))
+	return fmt.Sprintf("\x1b[38;5;%dm", 16+36*ri+6*gi+bi)
+}
+
+// gradientLine renders one logo row with a moving hue wave. frame/totalFrames
+// drive the real-time motion; the same function produces a static frame when
+// colors are disabled or the output is not a terminal.
+func gradientLine(line string, frame, row, totalFrames int) string {
+	if !colorEnabled {
+		return line
+	}
+	trueColor := supportsTrueColor()
+	t := 0.0
+	if totalFrames > 1 {
+		t = float64(frame) / float64(totalFrames)
+	}
+	phase := t * math.Pi * 6
+	var sb strings.Builder
+	col := 0
+	for _, ch := range line {
+		if ch == ' ' || ch == '\t' {
+			sb.WriteRune(ch)
+			col++
+			continue
+		}
+		wave := float64(col)*0.12 + float64(row)*0.42 + phase
+		hue := 0.60 + 0.17*math.Sin(wave)
+		shimmer := 0.78 + 0.22*math.Pow(math.Max(0, math.Sin(wave*0.5+phase*0.5)), 2)
+		r, g, b := hsvToRGB(hue, 0.68, shimmer)
+		sb.WriteString(ansiForeground(r, g, b, trueColor))
+		sb.WriteRune(ch)
+		sb.WriteString("\x1b[0m")
+		col++
+	}
+	return sb.String()
+}
+
+func bannerAnimates() bool {
+	if !colorEnabled || !isTerminal(os.Stdout) {
+		return false
+	}
+	if os.Getenv("CI") != "" || os.Getenv("LEADFORGE_NO_ANIMATION") != "" {
+		return false
+	}
+	switch strings.ToLower(os.Getenv("NO_COLOR")) {
+	case "1", "true", "yes":
+		return false
+	}
+	return true
 }
 
 func printBanner(subtitle string) {
 	fmt.Println()
-	for _, line := range logoLines {
-		fmt.Println(cyan(line))
+	if bannerAnimates() {
+		const frames = 20
+		fmt.Print("\x1b[?25l")
+		defer fmt.Print("\x1b[?25h")
+		for f := 0; f < frames; f++ {
+			if f > 0 {
+				fmt.Printf("\x1b[%dA", len(logoLines))
+			}
+			for row, line := range logoLines {
+				fmt.Println(gradientLine(line, f, row, frames))
+			}
+			time.Sleep(42 * time.Millisecond)
+		}
+	} else {
+		for row, line := range logoLines {
+			fmt.Println(gradientLine(line, 0, row, 1))
+		}
 	}
-	sub := dim(appName + " — open-source AI lead discovery")
+	sub := dim(appName + " v" + version + " — open-source AI lead discovery")
 	if subtitle != "" {
 		sub += "  " + bold(subtitle)
 	}
@@ -91,14 +207,21 @@ func (p *Prompter) confirm(q string, def bool) bool {
 }
 
 func (p *Prompter) selectOption(title string, options []string) int {
-	fmt.Println("\n" + bold(title))
-	for i, o := range options {
-		fmt.Printf("  %s. %s\n", cyan(fmt.Sprintf("%2d", i+1)), o)
+	fmt.Println()
+	label := bold(title)
+	pad := 56 - len([]rune(title))
+	if pad < 4 {
+		pad = 4
 	}
+	fmt.Println(dim("╭─ ") + label + dim(" "+strings.Repeat("─", pad)+"╮"))
+	for i, o := range options {
+		fmt.Printf("%s %s  %s\n", dim("│"), bold(cyan(fmt.Sprintf("%2d", i+1))), o)
+	}
+	fmt.Println(dim("╰" + strings.Repeat("─", 60) + "╯"))
 	for {
-		fmt.Printf("\n%s %s ", cyan("›"), dim(fmt.Sprintf("choose 1-%d", len(options))))
-		ans := p.readLine()
-		if ans == "q" || ans == "quit" || ans == "exit" {
+		fmt.Printf("\n%s %s ", cyan("›"), dim(fmt.Sprintf("choose 1-%d · q to go back", len(options))))
+		ans := strings.ToLower(p.readLine())
+		if ans == "q" || ans == "quit" || ans == "exit" || ans == "b" || ans == "back" || ans == "0" {
 			return -1
 		}
 		n, err := strconv.Atoi(ans)
@@ -108,7 +231,7 @@ func (p *Prompter) selectOption(title string, options []string) int {
 		if p.closed {
 			return -1
 		}
-		fmt.Println(yellow("  Invalid choice."))
+		fmt.Println(red("  Invalid choice — enter a number between 1 and " + strconv.Itoa(len(options)) + "."))
 	}
 }
 
@@ -302,18 +425,60 @@ func setupWizard(flags *Options) error {
 	return nil
 }
 
+func onOff(v bool) string {
+	if v {
+		return green("on")
+	}
+	return dim("off")
+}
+
+func printRunSummary(o *Options) {
+	hr("Summary")
+	mode := "Niche search"
+	switch {
+	case o.Agent && o.Buyers:
+		mode = "AI agent · buyer discovery"
+	case o.Agent:
+		mode = "AI agent deep search"
+	case o.Buyers:
+		mode = "Buyer discovery"
+	case len(o.Urls) > 0:
+		mode = "Website scrape"
+	}
+	fmt.Printf("  %s %s\n", dim("Mode      :"), bold(mode))
+	if o.Niche != "" {
+		q := o.Niche
+		if o.Location != "" {
+			q += " in " + o.Location
+		}
+		fmt.Printf("  %s %s\n", dim("Query     :"), q)
+	}
+	if len(o.Urls) > 0 {
+		fmt.Printf("  %s %s\n", dim("Websites  :"), strings.Join(o.Urls, ", "))
+	}
+	if o.Niche != "" {
+		fmt.Printf("  %s %d business(es) · max %d pages each\n", dim("Scope     :"), o.Limit, o.MaxPages)
+	} else {
+		fmt.Printf("  %s max %d pages per site\n", dim("Scope     :"), o.MaxPages)
+	}
+	fmt.Printf("  %s verify=%s · AI=%s · format=%s\n", dim("Options   :"), onOff(o.Verify), onOff(o.AI), o.Format)
+	fmt.Printf("  %s layout=%s · preset=%s · out=%s\n", dim("Output    :"), o.Layout, o.Preset, o.Out)
+}
+
 func interactiveMenu() {
 	printBanner("")
-	ai := resolveAIConfig(defaultOptions())
-	if ai.Available {
-		fmt.Printf("  %s %s\n", dim("AI:"), green(describeAI(ai)))
-	} else {
-		fmt.Printf("  %s %s %s\n", dim("AI:"), yellow("not configured"), dim("— run setup (option 5) to add an AI key"))
-	}
-	fmt.Println()
-
+	endRunContext()
 	prompt := newPrompter()
+	ai := resolveAIConfig(defaultOptions())
 	for {
+		ai = resolveAIConfig(defaultOptions())
+		fmt.Println()
+		if ai.Available && ai.Provider != nil {
+			fmt.Printf("  %s %s %s\n", green("●"), dim("AI:"), describeAI(ai))
+		} else {
+			fmt.Printf("  %s %s %s\n", yellow("○"), dim("AI:"), yellow("not configured")+" "+dim("— option 5 adds a key"))
+		}
+		fmt.Println(dim("  Find businesses → extract personal emails → verify → export"))
 		options := []string{
 			"Find leads by niche      " + dim("(search the web for businesses, scrape everything)"),
 			"Find buyers for a product" + dim("  (e.g. coloring books → bookstores, gift shops...)"),
@@ -341,8 +506,20 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		isAgent := choice == 3
 		if isAgent {
 			o.Agent = true
-			fmt.Println(dim("\n  Agent mode: the AI decides each step (search, deep-crawl contact/team pages,"))
-			fmt.Println(dim("  person lookups, pattern generation + verification) until it finds personal emails.\n"))
+			fmt.Println()
+			fmt.Println(dim("  Agent mode: the AI plans each step (search, deep-crawl, person lookups,"))
+			fmt.Println(dim("  verified patterns) until it finds personal emails."))
+			if !ai.Available {
+				fmt.Println(yellow("  AI agent mode needs an AI provider/API key."))
+				if prompt.confirm("Set up an AI provider now?", true) {
+					_ = setupWizard(nil)
+					*ai = resolveAIConfig(defaultOptions())
+				}
+				if !ai.Available {
+					fmt.Println(dim("  Cancelled — configure AI with option 5, then try again."))
+					return
+				}
+			}
 		}
 		menuIdx := choice
 		if isAgent {
@@ -383,6 +560,8 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 				}
 			}
 		}
+		fmt.Println()
+		hr("Run settings")
 		if o.Niche != "" {
 			if n, err := strconv.Atoi(prompt.ask("Max business results", "12")); err == nil && n > 0 {
 				o.Limit = n
@@ -396,7 +575,10 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 			o.GuessUnverified = prompt.confirm("If a mail server refuses verification, keep the single best guess per person?", false)
 		}
 		useAI := false
-		if ai.Available {
+		if isAgent {
+			useAI = true
+			fmt.Println("  " + dim("AI:") + " " + green("required for agent mode"))
+		} else if ai.Available {
 			useAI = prompt.confirm("Use AI assistance (queries, extraction, personal-email QA)?", true)
 		}
 		if isAgent || useAI {
@@ -411,12 +593,15 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 				}
 				o.AgentSteps = n
 			}
-			useAI = true
 		}
 		layoutIdx := prompt.selectOption("Output rows:", []string{
 			"One row per email (lead)",
 			"One row per business (business)",
 		})
+		if layoutIdx < 0 {
+			fmt.Println(dim("  Cancelled."))
+			return
+		}
 		if layoutIdx == 1 {
 			o.Layout = "business"
 		}
@@ -426,6 +611,10 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 			"Emails only (business, email, contact)",
 			"Outreach drafts (contact email + subject + message)",
 		})
+		if presetIdx < 0 {
+			fmt.Println(dim("  Cancelled."))
+			return
+		}
 		presets := []string{"full", "crm", "emails", "outreach"}
 		if presetIdx >= 0 && presetIdx < len(presets) {
 			o.Preset = presets[presetIdx]
@@ -438,11 +627,18 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		o.AIQa = useAI
 		o.AIExtract = useAI
 		o.AIQueries = useAI
+		printRunSummary(o)
+		if !prompt.confirm("Start now?", true) {
+			fmt.Println(dim("  Cancelled."))
+			return
+		}
 		fmt.Println()
-		runOptions(o)
+		withRunContext(func() { runOptions(o) })
 		fmt.Println()
+		fmt.Print(dim("  Press Enter to return to menu…"))
+		_ = prompt.readLine()
 	case 4:
-		_ = setupWizard(nil)
+		withRunContext(func() { _ = setupWizard(nil) })
 		*ai = resolveAIConfig(defaultOptions())
 	case 5:
 		cfg := loadConfig()
@@ -450,6 +646,6 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 	case 6:
 		printProviders(resolveAIConfig(defaultOptions()))
 	case 7:
-		runDoctor()
+		withRunContext(runDoctor)
 	}
 }

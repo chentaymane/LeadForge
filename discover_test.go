@@ -14,7 +14,7 @@ func TestPlaceholderEmailsRejected(t *testing.T) {
 	bad := []string{
 		"you@company.com", "name@yourdomain.com", "your@email.com",
 		"email@company.com", "test@example.com", "john@example.com",
-		"yourname@mysite.com", "someone@website.com",
+		"yourname@mysite.com", "someone@website.com", "john.doe@gmail.com", "jane.doe@gmail.com",
 	}
 	for _, e := range bad {
 		if isValidEmail(e) {
@@ -60,6 +60,135 @@ func TestBase64AndSplitEmails(t *testing.T) {
 	got = extractEmailsFromHTML(obf)
 	if len(got) != 1 || got[0] != "jane.doe@acme-books.com" {
 		t.Fatalf("obfuscated email = %v", got)
+	}
+}
+
+func TestColoringBookNicheFiltering(t *testing.T) {
+	terms := meaningfulTerms("coloring books")
+	if len(terms) < 2 {
+		t.Fatalf("expected core terms for coloring books, got %v", terms)
+	}
+	good := []SearchResult{
+		{URL: "https://coloringbookpublishers.com/", Title: "Coloring Book Publisher"},
+		{URL: "https://www.example-books.com/", Title: "Colouring Books Wholesale", Snippet: "Bulk coloring books for retailers"},
+		{URL: "https://www.toy-store.test/", Title: "Art supplies and coloring books for kids"},
+	}
+	for _, r := range good {
+		if !resultMatchesTerms(r, terms) {
+			t.Errorf("relevant coloring-book result was filtered: %+v", r)
+		}
+	}
+	bad := []SearchResult{
+		{URL: "https://dictionary.cambridge.org/dictionary/english/gift", Title: "GIFT | English meaning - Cambridge Dictionary"},
+		{URL: "https://github.com/RobSen0487/chatgpt-jailbroken", Title: "ChatGPT Jailbroken! Includes FREE GPT-4"},
+		{URL: "https://gifft.me/", Title: "Surprise Gift Service: Send Free Virtual Gifts Online"},
+		{URL: "https://aqua.adobe.com/draw", Title: "Free drawing online | Aqua"},
+		{URL: "https://bbs.huaweicloud.com/blogs/453371", Title: "记忆革命：Gemini 1.5"},
+	}
+	for _, r := range bad {
+		if resultMatchesTerms(r, terms) {
+			t.Errorf("unrelated result should be filtered for coloring books: %+v", r)
+		}
+	}
+	for _, u := range []string{
+		"https://alibaba.com/coloring-book-suppliers.html",
+		"https://github.com/RobSen0487/chatgpt-jailbroken",
+		"https://aqua.adobe.com/draw",
+		"https://dictionary.cambridge.org/dictionary/english/gift",
+		"https://bbs.huaweicloud.com/blogs/453371",
+	} {
+		if !isNonBusinessResult(SearchResult{URL: u, Title: "Coloring books"}) {
+			t.Errorf("%s should be rejected as directory/non-business", u)
+		}
+	}
+	content := []SearchResult{
+		{URL: "https://magicoloriage.com/", Title: "Coloriage Gratuit à Imprimer pour Enfant et Adulte"},
+		{URL: "https://www.supercoloring.com/", Title: "Supercoloring.com - 100,000+ Free Printables: Coloring Pages"},
+		{URL: "https://www.coloringlover.com/coloring-pages/", Title: "Coloring Pages for Kids and Adults to Enjoy"},
+		{URL: "https://mondaymandala.com/coloring-pages/", Title: "Coloring Pages For All Ages (Free PDF Printables)"},
+		{URL: "https://www.coloringonline.com/", Title: "Online coloring books and coloring pages"},
+	}
+	for _, r := range content {
+		if !isNonBusinessResult(r) {
+			t.Errorf("free coloring-page content site should be rejected: %+v", r)
+		}
+	}
+	for _, r := range []SearchResult{
+		{URL: "https://www.coloringbookwarehouse.com/", Title: "Coloring Book Warehouse"},
+		{URL: "https://www.wholesalecoloringbooks.com/", Title: "Wholesale Bulk Coloring Books"},
+		{URL: "https://www.staples.com/Coloring-Books/cat_CL219108", Title: "Coloring Books - Staples"},
+	} {
+		if isNonBusinessResult(r) {
+			t.Errorf("real coloring-book business should be kept: %+v", r)
+		}
+	}
+}
+
+func TestQuerySanitizationKeepsNicheTerms(t *testing.T) {
+	queries := []string{
+		"coloring books",
+		"gift shop",
+		"toy store coloring books bulk wholesale order",
+		"bookstore",
+	}
+	kept := filterQueriesForTerms(queries, meaningfulTerms("coloring books"))
+	if len(kept) != 3 {
+		t.Fatalf("filterQueriesForTerms = %v, want the coloring-book and bookstore queries", kept)
+	}
+	for _, q := range kept {
+		if q == "gift shop" {
+			t.Errorf("generic gift shop query should be dropped: %v", kept)
+		}
+	}
+	if got := sanitizeExpandedQueries([]string{"gift shop", "dictionary"}, "coloring books", 6); len(got) != 0 {
+		t.Errorf("generic AI queries should be dropped, got %v", got)
+	}
+	if got := sanitizeExpandedQueries([]string{"librairies Paris", "bookstores Paris contact"}, "bookstores Paris", 5); len(got) != 2 {
+		t.Errorf("niche queries with location should survive, got %v", got)
+	}
+}
+
+func TestSocialXLinkIgnoresVendorDomain(t *testing.T) {
+	html := `<script src="https://cdn.convertbox.com/convertbox/js/embed.js"></script>
+<a href="https://twitter.com/coloringhub">Twitter</a>
+<a href="https://www.youtube.com/@coloringhub">YouTube</a>`
+	info := extractBusinessInfo(html)
+	if strings.Contains(info.Socials["x"], "convertbox") {
+		t.Errorf("x.com pattern matched a vendor domain: %q", info.Socials["x"])
+	}
+	if info.Socials["x"] != "https://twitter.com/coloringhub" {
+		t.Errorf("expected twitter social link, got %q", info.Socials["x"])
+	}
+	if !strings.Contains(info.Socials["youtube"], "youtube.com/@coloringhub") {
+		t.Errorf("expected youtube social link, got %q", info.Socials["youtube"])
+	}
+}
+
+func TestJSONLDCategoryExtraction(t *testing.T) {
+	html := `<html><head>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BookStore","name":"Acme Books"}</script>
+</head></html>`
+	info := extractBusinessInfo(html)
+	if info.Category != "BookStore" {
+		t.Errorf("specific JSON-LD type should become category, got %q", info.Category)
+	}
+	generic := `<html><head>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"Generic Co"}</script>
+</head></html>`
+	info = extractBusinessInfo(generic)
+	if info.Category != "" {
+		t.Errorf("generic JSON-LD type should not become category, got %q", info.Category)
+	}
+}
+
+func TestLeadCategoryDoesNotLeakKind(t *testing.T) {
+	lead := &Lead{Email: "jane@acme.com", Kind: "personal", Site: "acme.com", Score: 50}
+	recs := leadRecords([]*Lead{lead}, nil)
+	if len(recs) != 1 {
+		t.Fatalf("expected one record")
+	}
+	if recs[0]["category"] != nil {
+		t.Errorf("lead category should be empty without business category, got %v", recs[0]["category"])
 	}
 }
 

@@ -41,24 +41,53 @@ query or URLs → search → bounded concurrent crawl → extraction + verificat
 
 LeadForge only exports discovered or tool-verified data. The AI model can choose actions in agent mode, but it cannot directly invent an email into the result set.
 
-## Install / build
+## Install
 
-Install the latest version with Go:
+### One-line installer (Linux / macOS)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chentaymane/LeadForge/main/install.sh | sh
+```
+
+Or from a clone:
+
+```bash
+./install.sh
+```
+
+The installer builds LeadForge with Go 1.25+ and installs `leadforge` onto your `PATH`
+(`/usr/local/bin` when writable, otherwise `~/.local/bin`), adding the folder to your shell
+profile when needed. Open a new terminal and run `leadforge` from any directory.
+
+Options: `--dir <folder>`, `--no-modify-path`, `LEADFORGE_INSTALL_DIR`.
+
+### Windows (PowerShell)
+
+```powershell
+.\install.ps1
+```
+
+Installs to `%LOCALAPPDATA%\Programs\LeadForge` and adds it to your user `PATH`.
+On Git Bash, use `./install.sh` instead.
+
+### Go install / manual build
 
 ```bash
 go install github.com/chentaymane/LeadForge@latest
-leadforge --version
+leadforge install            # copy the binary onto PATH so it works from any folder
 ```
 
-Build a local binary:
+Or build and install locally:
 
 ```bash
 go build -trimpath -o leadforge .
+leadforge install            # installs into /usr/local/bin or ~/.local/bin and fixes PATH
+make install                 # alternative: PREFIX=~/.local make install
 ```
 
-On PowerShell, use `go build -trimpath -o leadforge.exe .`.
+`leadforge install --dir <folder> --no-modify-path` gives you manual control over the target.
 
-### Windows Git Bash
+### Windows Git Bash (manual `go install`)
 
 After `go install`, restart Git Bash or refresh its command lookup:
 
@@ -68,7 +97,9 @@ hash -r
 leadforge --version
 ```
 
-If your shell still requires the Windows extension, run `leadforge.exe --version`.
+Or simply run `./install.sh` from the repository, which installs to `~/.local/bin` and updates
+your shell profile for you. If your shell still requires the Windows extension, run
+`leadforge.exe --version`.
 
 The primary command is `leadforge`. The legacy `mail-scraper` command and config directory remain supported for existing users.
 
@@ -153,7 +184,7 @@ Agent actions:
 | `crawl_site` | Deep-crawls a website (contact/about/team/legal pages, sitemap, JS bundles) and extracts emails, people (name + role) and business info. |
 | `fetch_page` | Fetches one specific page found earlier (e.g. a team page). |
 | `deep_person` | Many targeted searches for one named person's real email (domain + free-mail). |
-| `guess_patterns` | Generates name/domain email patterns (`first.last@`, `flast@`, `first@`…) and **verifies** each via DNS MX + Gravatar; marked `pattern_guess`. |
+| `guess_patterns` | Generates name/domain email patterns (`first.last@`, `flast@`, `first@`…) and **verifies** each via DNS MX + SMTP RCPT / Gravatar. Only proven patterns are kept as leads (`--guess-unverified` keeps one clearly marked best guess); marked `pattern_guess`. |
 | `verify_email` | Verifies one email (MX + Gravatar). |
 | `done` | Stops and summarizes. |
 
@@ -243,6 +274,9 @@ leadforge --niche "yoga studios Lyon" --preset emails --format csv,txt
 
 Run `leadforge`, `leadforge menu`, `leadforge ui`:
 
+The banner is `LeadForge` with a live moving gradient in terminals (truecolor with 256-color
+fallback; set `NO_COLOR=1`, `CI=1`, or `LEADFORGE_NO_ANIMATION=1` to disable animation).
+
 1. Find leads by niche
 2. Find buyers for a product (e.g. coloring books → bookstores, gift shops...)
 3. Scrape website(s)
@@ -256,8 +290,14 @@ Run `leadforge`, `leadforge menu`, `leadforge ui`:
 ## Development
 
 ```bash
-go build -trimpath -o leadforge.exe .
+make check        # gofmt check + go vet + go test
+make build        # builds ./leadforge
+make install      # installs to /usr/local/bin (or: make install PREFIX=~/.local)
 go test ./...
 ```
 
-The repository also includes [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), a [MIT license](LICENSE), and GitHub Actions CI. Configuration automatically migrates from `~/.mail-scraper` to `~/.leadforge` when no explicit config directory is set.
+`go install github.com/chentaymane/LeadForge@latest && leadforge install` is the quickest way
+to install a globally callable release binary. The repository also includes
+[CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), a [MIT license](LICENSE), and
+GitHub Actions CI. Configuration automatically migrates from `~/.mail-scraper` to `~/.leadforge`
+when no explicit config directory is set.

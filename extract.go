@@ -94,10 +94,19 @@ var junkLocals = map[string]bool{
 }
 
 var imageExtRe = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|svg|ico|bmp|avif|pdf|zip|js|css|woff2?|ttf)$`)
+var alphaOnlyRe = regexp.MustCompile(`^[a-z]+$`)
+var mailtoLinkRe = regexp.MustCompile(`(?is)<a\b[^>]*href\s*=\s*["']mailto:([^"'?\s>]+)[^"']*["'][^>]*>(.*?)</a>`)
+var ldJSONRe = regexp.MustCompile(`(?is)<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>`)
 
 func looksLikePlaceholder(local, domain string) bool {
 	if junkLocals[local] || junkEmailDomains[domain] {
 		return true
+	}
+	if freeMailDomains[domain] {
+		switch local {
+		case "john.doe", "jane.doe", "johndoe", "janedoe", "john.doe1", "jane.doe1":
+			return true
+		}
 	}
 	if local == "your" || strings.HasPrefix(local, "your.") || strings.HasPrefix(local, "your_") || strings.HasPrefix(local, "your-") {
 		return true
@@ -196,7 +205,7 @@ func classifyEmail(email string) EmailInfo {
 	info.Confidence = 0.62
 	if strings.ContainsAny(info.Local, "._-") {
 		info.Confidence = 0.85
-	} else if len(info.Local) >= 4 && regexp.MustCompile(`^[a-z]+$`).MatchString(info.Local) {
+	} else if len(info.Local) >= 4 && alphaOnlyRe.MatchString(info.Local) {
 		info.Confidence = 0.7
 	}
 	return info
@@ -386,8 +395,7 @@ func cleanEmailToken(raw string) string {
 func extractPersonCandidates(html string) []PersonCandidate {
 	var people []PersonCandidate
 	seenEmails := map[string]bool{}
-	mailtoRe := regexp.MustCompile(`(?is)<a\b[^>]*href\s*=\s*["']mailto:([^"'?\s>]+)[^"']*["'][^>]*>(.*?)</a>`)
-	for _, m := range mailtoRe.FindAllStringSubmatch(html, -1) {
+	for _, m := range mailtoLinkRe.FindAllStringSubmatch(html, -1) {
 		email := cleanEmailToken(m[1])
 		if !isValidEmail(email) {
 			continue
@@ -418,8 +426,7 @@ func extractPersonCandidates(html string) []PersonCandidate {
 		}
 	}
 	// JSON-LD Person nodes
-	ldRe := regexp.MustCompile(`(?is)<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>`)
-	for _, m := range ldRe.FindAllStringSubmatch(html, -1) {
+	for _, m := range ldJSONRe.FindAllStringSubmatch(html, -1) {
 		var data any
 		if err := json.Unmarshal([]byte(strings.TrimSpace(m[1])), &data); err != nil {
 			continue
