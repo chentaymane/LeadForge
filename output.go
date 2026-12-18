@@ -82,7 +82,8 @@ var presetColumns = map[string]map[string][]string{
 		"full": {
 			"business_name", "business_site", "email", "category", "score", "person_name", "person_role",
 			"phone", "address", "city", "country", "socials", "description", "verified", "mx_valid",
-			"smtp", "gravatar", "pattern_guess", "ai_verdict", "ai_confidence", "ai_reason", "ai_extracted",
+			"smtp", "gravatar", "verification_status", "verification_reason", "disposable",
+			"pattern_guess", "ai_verdict", "ai_confidence", "ai_reason", "ai_extracted",
 			"outreach_subject", "outreach_body", "sources",
 		},
 		"emails":   {"business_name", "email", "person_name", "person_role"},
@@ -146,33 +147,36 @@ func leadRecords(leads []*Lead, bizList []*Business) []map[string]any {
 	for _, l := range leads {
 		b := bizBySite[l.Site]
 		rec := map[string]any{
-			"business_name":    nil,
-			"business_site":    nil,
-			"website":          nil,
-			"email":            l.Email,
-			"category":         nil,
-			"score":            l.Score,
-			"person_name":      nil,
-			"person_role":      nil,
-			"phone":            nil,
-			"address":          nil,
-			"city":             nil,
-			"country":          nil,
-			"socials":          "",
-			"description":      nil,
-			"verified":         boolPtrVal(l.Verified),
-			"mx_valid":         boolPtrVal(l.MXValid),
-			"smtp":             nil,
-			"gravatar":         boolPtrVal(l.Gravatar),
-			"pattern_guess":    l.PatternGuess,
-			"ai_verdict":       nil,
-			"ai_confidence":    nil,
-			"ai_reason":        nil,
-			"ai_extracted":     l.AIExtracted,
-			"outreach_subject": nil,
-			"outreach_body":    nil,
-			"sources":          l.Sources,
-			"context":          l.Context,
+			"business_name":       nil,
+			"business_site":       nil,
+			"website":             nil,
+			"email":               l.Email,
+			"category":            nil,
+			"score":               l.Score,
+			"person_name":         nil,
+			"person_role":         nil,
+			"phone":               nil,
+			"address":             nil,
+			"city":                nil,
+			"country":             nil,
+			"socials":             "",
+			"description":         nil,
+			"verified":            boolPtrVal(l.Verified),
+			"mx_valid":            boolPtrVal(l.MXValid),
+			"smtp":                nil,
+			"gravatar":            boolPtrVal(l.Gravatar),
+			"verification_status": nil,
+			"verification_reason": nil,
+			"disposable":          l.Disposable,
+			"pattern_guess":       l.PatternGuess,
+			"ai_verdict":          nil,
+			"ai_confidence":       nil,
+			"ai_reason":           nil,
+			"ai_extracted":        l.AIExtracted,
+			"outreach_subject":    nil,
+			"outreach_body":       nil,
+			"sources":             l.Sources,
+			"context":             l.Context,
 		}
 		if l.Site != "" {
 			rec["business_site"] = l.Site
@@ -213,6 +217,12 @@ func leadRecords(leads []*Lead, bizList []*Business) []map[string]any {
 		}
 		if l.SMTP != "" {
 			rec["smtp"] = l.SMTP
+		}
+		if l.VerificationStatus != "" {
+			rec["verification_status"] = l.VerificationStatus
+		}
+		if l.VerificationReason != "" {
+			rec["verification_reason"] = l.VerificationReason
 		}
 		out = append(out, rec)
 	}
@@ -683,6 +693,7 @@ func writeOutputs(w WriteOpts) ([]string, []string, error) {
 			"primary_email": nil, "emails": nil, "contact_names": nil, "email_count": nil,
 			"outreach_subject": nil, "outreach_body": nil, "sources": nil, "context": nil,
 			"mx_valid": nil, "smtp": nil, "gravatar": nil, "pattern_guess": nil, "ai_verdict": nil,
+			"verification_status": nil, "verification_reason": nil, "disposable": nil,
 			"ai_confidence": nil, "ai_reason": nil, "ai_extracted": nil,
 		}
 	}

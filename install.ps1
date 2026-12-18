@@ -39,17 +39,27 @@ if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Tmp = Join-Path ([IO.Path]::GetTempPath()) ("leadforge-install-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $Tmp | Out-Null
+$PreviousGoBin = $env:GOBIN
 
 try {
     $Bin = Join-Path $Tmp "leadforge.exe"
     if ((Test-Path (Join-Path $ScriptDir "go.mod")) -and (Test-Path (Join-Path $ScriptDir "main.go"))) {
         Write-Host "Building LeadForge from source..."
         Push-Location $ScriptDir
-        try { go build -trimpath -ldflags "-s -w" -o $Bin . } finally { Pop-Location }
+        try {
+            go build -trimpath -ldflags "-s -w" -o $Bin .
+            if ($LASTEXITCODE -ne 0) { throw "LeadForge build failed." }
+        } finally { Pop-Location }
+        $RootBin = Join-Path $ScriptDir "leadforge.exe"
+        Copy-Item -Force $Bin $RootBin
+        Write-Host "Updated project binary: $RootBin"
     } else {
         Write-Host "Installing LeadForge via go install..."
         $env:GOBIN = $Tmp
-        go install "$Module@latest"
+        $Version = $env:LEADFORGE_VERSION
+        if (-not $Version) { $Version = "master" }
+        go install "$Module@$Version"
+        if ($LASTEXITCODE -ne 0) { throw "LeadForge install build failed." }
     }
     if (-not (Test-Path $Bin)) { throw "Build failed: no binary was produced." }
 
@@ -85,5 +95,6 @@ try {
         Write-Host "Run: $Target --version"
     }
 } finally {
+    $env:GOBIN = $PreviousGoBin
     Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }

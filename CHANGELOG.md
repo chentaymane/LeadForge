@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.2.0
+
+- Restore the classic interactive menu as the default; remove the full-screen workspace. Add an existing-list verification action to the classic menu.
+- Add TXT/CSV/JSON verification imports and explicit mailbox, domain-only, catch-all, invalid, and unknown statuses. Correct null MX, implicit MX, DNS failures and SMTP control probes. Never confirm a mailbox from MX or Gravatar alone.
+- Improve published-contact discovery, name matching, learned domain patterns, buyer queries, and crawl prioritization. Honor role-mailbox and disabled-guess preferences.
+- Require source evidence for AI-proposed email addresses, including pages without email evidence.
+- Refresh both the project-root and installed binaries from source installers. Fix Windows executable naming, Go module installation, absolute input paths, and the bootstrap branch URL.
+- Add verification, discovery, AI grounding, menu, and SMTP regression coverage. Keep generated lead exports local.
+
 ## 6.1.0 — 2026-12-18
 
 - Fixed CLI parsing so positional arguments no longer swallow the following option flags; added `--no-verify`.

@@ -488,6 +488,7 @@ func interactiveMenu() {
 			"Show configuration",
 			"Show AI providers & key env vars",
 			"Run diagnostics         " + dim("(configuration, storage, AI connectivity)"),
+			"Verify an existing email list " + dim("(TXT, CSV or JSON; no email is sent)"),
 			"Exit",
 		}
 		choice := prompt.selectOption("Main menu", options)
@@ -570,7 +571,7 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		if n, err := strconv.Atoi(prompt.ask("Max pages per business", "14")); err == nil && n > 0 {
 			o.MaxPages = n
 		}
-		o.Verify = prompt.confirm("Verify emails (MX + Gravatar, and SMTP-check guessed addresses)?", false)
+		o.Verify = prompt.confirm("Verify emails (mail routing and SMTP recipient acceptance)?", false)
 		if o.Verify {
 			o.GuessUnverified = prompt.confirm("If a mail server refuses verification, keep the single best guess per person?", false)
 		}
@@ -647,5 +648,20 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		printProviders(resolveAIConfig(defaultOptions()))
 	case 7:
 		withRunContext(runDoctor)
+	case 8:
+		file := prompt.ask("Email list file (TXT, CSV, or JSON)", "")
+		if file == "" {
+			return
+		}
+		args := []string{"--file", file, "--out", prompt.ask("Output basename", "verified")}
+		if prompt.confirm("Check SMTP recipient acceptance? (no message sent)", false) {
+			args = append(args, "--smtp")
+		}
+		withRunContext(func() {
+			if err := runVerifyCommand(args); err != nil {
+				fmt.Println(red("Verification failed: " + err.Error()))
+			}
+		})
+
 	}
 }

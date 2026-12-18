@@ -12,3 +12,8 @@ lead.*
 
 # Local machine state
 .commandcode/
+
+# Local discovery runs and verification exports
+leadforge-runs/
+verified.csv
+verified.json

@@ -56,6 +56,9 @@ var blogPathRe = regexp.MustCompile(`(?i)/(blog|news|article|articles|guides?|ma
 var contentTitleRe = regexp.MustCompile(`(?i)\b(definition|meaning|dictionary|wikipedia|wiki|how\s+to|tutorial|lyrics|recipe|free\s+(?:online|printable|coloring\s+pages?)|printable\s+coloring|download\s+(?:free|pdf))\b`)
 var freeContentRe = regexp.MustCompile(`(?i)(free\s+(?:online\s+|printable\s+|coloring\s+|colouring\s+)?(?:coloring|colouring|printables?|pages?|sheets?|downloads?)|online\s+coloring|coloring\s+pages?|colouring\s+pages?|coloring\s+games?|printables?|coloriage\s+gratuit|à\s+imprimer)`)
 var freeContentPathRe = regexp.MustCompile(`(?i)/(free[-_]?)?(coloring|colouring)[-_]pages?/|/(free[-_]?)?printables?/|/coloriages?[-_]gratuits?/`)
+var nonBusinessPathRe = regexp.MustCompile(`(?i)(^|/)(?:vendor[-_]directory|directory|store[-_]?finder|indie[-_]?store[-_]?finder|game|games|play)(/|$)`)
+var retailPathRe = regexp.MustCompile(`(?i)/(?:products?|collections?|shop|store|catalog|catalogue|buy)(/|$)`)
+var retailHostRe = regexp.MustCompile(`(?i)^(?:shop|store|www\.shop|www\.store)\.`)
 
 var searchStopWords = map[string]bool{
 	"the": true, "and": true, "for": true, "with": true, "from": true, "near": true, "into": true,
@@ -191,9 +194,40 @@ func isDirectoryURL(rawurl string) bool {
 	return false
 }
 
+func isRetailResult(r SearchResult) bool {
+	h := hostKey(r.URL)
+	if retailHostRe.MatchString(h) {
+		return true
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil {
+		return false
+	}
+	p := strings.ToLower(u.Path)
+	if nonBusinessPathRe.MatchString(p) {
+		return false
+	}
+	if retailPathRe.MatchString(p) && (strings.Contains(p, "/shop") || strings.Contains(p, "/store") || strings.Contains(p, "/product") || strings.Contains(p, "/collection") || strings.Contains(p, "/catalog")) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(r.Title), "shop") && retailPathRe.MatchString(p)
+}
+
 func isNonBusinessResult(r SearchResult) bool {
 	if isDirectoryURL(r.URL) {
 		return true
+	}
+	if u, err := url.Parse(r.URL); err == nil {
+		p := strings.ToLower(u.Path)
+		if nonBusinessPathRe.MatchString(p) {
+			return true
+		}
+		if blogPathRe.MatchString(p) || freeContentPathRe.MatchString(p) {
+			return true
+		}
+	}
+	if isRetailResult(r) {
+		return false
 	}
 	if listicleRe.MatchString(r.Title) {
 		return true
@@ -203,12 +237,6 @@ func isNonBusinessResult(r SearchResult) bool {
 	}
 	if freeContentRe.MatchString(r.Title + " " + r.Snippet) {
 		return true
-	}
-	if u, err := url.Parse(r.URL); err == nil {
-		p := strings.ToLower(u.Path)
-		if blogPathRe.MatchString(p) || freeContentPathRe.MatchString(p) {
-			return true
-		}
 	}
 	return false
 }
@@ -383,18 +411,22 @@ func searchWeb(query string, limit int, timeout time.Duration) ([]SearchResult, 
 	}
 	lastErr := "search failed"
 	for _, e := range engines {
-		if _, blocked := blockedEngines.Load(e.name); blocked {
-			continue
+		if value, blocked := blockedEngines.Load(e.name); blocked {
+			if until, ok := value.(time.Time); ok && time.Now().Before(until) {
+				continue
+			}
+			blockedEngines.Delete(e.name)
 		}
 		_, _, html, err := fetchText(e.url, timeout, nil)
 		if err != nil || !e.check(html) {
 			if err != nil {
 				lastErr = e.name + ": " + err.Error()
 			} else {
-				// An engine that answers with an empty/challenge page is
-				// blocked for this process; don't pay its timeout again.
+				// Cache explicit challenges briefly; an empty query result is not a block.
 				lastErr = e.name + ": blocked/empty response"
-				blockedEngines.Store(e.name, true)
+				if low := strings.ToLower(html); strings.Contains(low, "captcha") || strings.Contains(low, "anomaly.js") || strings.Contains(low, "unusual traffic") {
+					blockedEngines.Store(e.name, time.Now().Add(5*time.Minute))
+				}
 			}
 			continue
 		}
@@ -419,4 +451,18 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func buyerResultScore(result SearchResult) int {
+	score := 0
+	if isRetailResult(result) {
+		score += 3
+	}
+	text := strings.ToLower(result.Title + " " + result.Snippet)
+	for _, term := range []string{"publisher", "manufacturer", "wholesale supplier", "vendor directory"} {
+		if strings.Contains(text, term) {
+			score -= 4
+		}
+	}
+	return score
 }

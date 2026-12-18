@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,6 +33,8 @@ func helpText() string {
   leadforge config                       Show current configuration
   leadforge doctor                       Check local configuration and AI connectivity
   leadforge menu                         Open the interactive menu
+  leadforge verify --file leads.csv       Verify an existing email list
+  leadforge verify --file leads.json --smtp  Also check recipient acceptance
 
 ` + bold("AI (optional — makes scraping smarter)") + `
   --ai                    Enable AI assistance (auto-enabled when a key is configured).
@@ -50,7 +54,7 @@ func helpText() string {
 ` + bold("AI AGENT MODE (autonomous deep email hunting)") + `
   --agent                 Let the AI agent decide each step: search, deep-crawl contact/team
                           pages, look up named people, generate + verify email patterns (verified
-                          via DNS MX / Gravatar), and keep hunting until it has personal emails.
+                          via mail routing / SMTP acceptance), and keep hunting until it has personal emails.
   --steps <n>             Max agent steps (default 14).
 
 ` + bold("INPUT") + `
@@ -88,7 +92,7 @@ func helpText() string {
                           Confirmed guesses are only kept when the mailbox is proven.
 
 ` + bold("VERIFICATION") + `
-  --verify                DNS MX + Gravatar check on every email.
+  --verify                Mail routing + SMTP acceptance; --no-smtp checks routing only.
   --min-score <n>         Only output leads with score >= n (0-100).
 
 ` + bold("OUTPUT") + `
@@ -338,6 +342,25 @@ func parseArgs(args []string) *Options {
 	return o
 }
 
+func verificationBadge(l *Lead) string {
+	switch l.VerificationStatus {
+	case "valid":
+		return " " + green("✓ valid")
+	case "domain_valid":
+		return " " + cyan("✓ mx-ok")
+	case "catchall":
+		return " " + yellow("catch-all")
+	case "unknown":
+		return " " + dim("unverified")
+	case "invalid":
+		return " " + red("invalid")
+	}
+	if l.Verified != nil && *l.Verified {
+		return " " + green("✓")
+	}
+	return ""
+}
+
 func printBusiness(b *Business) {
 	tel := ""
 	if b.Phone != "" {
@@ -349,7 +372,9 @@ func printBusiness(b *Business) {
 	}
 	if b.Email != "" {
 		ver := ""
-		if b.Verified {
+		if b.Leads != nil && len(b.Leads) > 0 {
+			ver = verificationBadge(b.Leads[0])
+		} else if b.Verified {
 			ver = " " + green("verified")
 		}
 		fmt.Printf("    %s %s  %s%s\n", green("✉"), bold(b.Email), dim(fmt.Sprintf("score %d", b.Score)), ver)
@@ -366,11 +391,7 @@ func printBusiness(b *Business) {
 		if l.PersonRole != "" {
 			role = " " + dim("("+l.PersonRole+")")
 		}
-		v := ""
-		if l.Verified != nil && *l.Verified {
-			v = " " + green("✓")
-		}
-		fmt.Printf("    · %s%s%s%s\n", name, l.Email, role, v)
+		fmt.Printf("    · %s%s%s%s\n", name, l.Email, role, verificationBadge(l))
 	}
 	if len(b.Socials) > 0 {
 		var parts []string
@@ -413,7 +434,7 @@ func runOptions(o *Options) {
 	}
 
 	for _, f := range o.Files {
-		b, err := os.ReadFile(filepath.Join(cwd, f))
+		b, err := os.ReadFile(resolveInputPath(cwd, f))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, red("Cannot read URL file "+f+": "+err.Error()))
 			continue
@@ -427,7 +448,7 @@ func runOptions(o *Options) {
 		}
 	}
 	for _, f := range o.NameFiles {
-		b, err := os.ReadFile(filepath.Join(cwd, f))
+		b, err := os.ReadFile(resolveInputPath(cwd, f))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, red("Cannot read names file "+f+": "+err.Error()))
 			continue
@@ -458,6 +479,8 @@ func runOptions(o *Options) {
 	businesses := map[string]*Business{}
 	peopleBySite := map[string][]PersonCandidate{}
 	var failures []SiteFailure
+	type snippetEvidence struct{ Email, Source, Host string }
+	var snippetEmails []snippetEvidence
 	var dataMu sync.Mutex
 	var failMu sync.Mutex
 	var peopleMu sync.Mutex
@@ -489,6 +512,8 @@ func runOptions(o *Options) {
 				if ai.Enabled && o.AIQueries {
 					logf("  %s expanding search queries ...\n", magenta("AI"))
 					queries = expandNicheQueries(o.Niche, ai)
+				} else {
+					queries = nicheHeuristicQueries(o.Niche)
 				}
 			}
 			queries = filterQueriesForTerms(queries, coreTerms)
@@ -529,6 +554,15 @@ func runOptions(o *Options) {
 					}
 				}
 			}
+			// OpenStreetMap is a directory with direct website/email tags and
+			// often works even when search engines throttle or block.
+			if osmRes := osmBusinesses(o.Niche, o.Location, timeout); len(osmRes) > 0 {
+				logf("  %s %d business(es) from OpenStreetMap\n", dim("OSM:"), len(osmRes))
+				merged = append(osmRes, merged...)
+			}
+			if o.Buyers {
+				sort.SliceStable(merged, func(i, j int) bool { return buyerResultScore(merged[i]) > buyerResultScore(merged[j]) })
+			}
 			kept := 0
 			skippedDirs := 0
 			skippedIrrelevant := 0
@@ -563,6 +597,11 @@ func runOptions(o *Options) {
 				}
 				logf("  %s %s%s\n", dim("-"), r.URL, title)
 				seeds = append(seeds, r.URL)
+				// Search snippets sometimes expose a personal address directly
+				// (press pages, directories, profiles) without visiting the page.
+				for _, em := range extractEmailsFromText(r.Title + " " + r.Snippet) {
+					snippetEmails = append(snippetEmails, snippetEvidence{Email: em, Source: r.URL, Host: h})
+				}
 			}
 			if skippedDirs > 0 {
 				logf("%s\n", dim(fmt.Sprintf("  (filtered out %d directory/social/article result(s))", skippedDirs)))
@@ -609,6 +648,9 @@ func runOptions(o *Options) {
 			if !isValidEmail(email) {
 				return false, EmailInfo{}
 			}
+			if isDisposableEmail(email) {
+				return false, EmailInfo{}
+			}
 			info = classifyEmail(email)
 			dataMu.Lock()
 			defer dataMu.Unlock()
@@ -617,6 +659,10 @@ func runOptions(o *Options) {
 					existing.Sources = append(existing.Sources, sourceURL)
 				}
 				return false, info
+			}
+			personName := ""
+			if info.IsPersonal {
+				personName = personNameFromEmail(email)
 			}
 			l := &Lead{
 				Email:        email,
@@ -628,6 +674,7 @@ func runOptions(o *Options) {
 				IsFreeMail:   info.IsFreeMail,
 				Confidence:   info.Confidence,
 				Site:         host,
+				PersonName:   personName,
 				AIExtracted:  aiExtracted,
 				PatternGuess: false,
 			}
@@ -636,6 +683,19 @@ func runOptions(o *Options) {
 			}
 			emailsByAddr[email] = l
 			return true, info
+		}
+
+		for _, se := range snippetEmails {
+			if isNew, info := addLeadEmail(se.Email, se.Host, se.Source, false); isNew {
+				dataMu.Lock()
+				if l := emailsByAddr[se.Email]; l != nil {
+					l.Context = append(l.Context, "found in web search results")
+				}
+				dataMu.Unlock()
+				if info.Kind == "personal" {
+					logf("  %s %s %s\n", dim("["+se.Host+"]"), bold(se.Email), dim("(search snippet)"))
+				}
+			}
 		}
 
 		if len(seeds) > 0 {
@@ -739,6 +799,9 @@ func runOptions(o *Options) {
 						addPerson(PersonCandidate{Name: name})
 					}
 					for _, pc := range extractNameRolePairs(page.HTML) {
+						addPerson(pc)
+					}
+					for _, pc := range extractCardPeople(page.HTML) {
 						addPerson(pc)
 					}
 				}
@@ -866,6 +929,43 @@ func runOptions(o *Options) {
 							logf("  %s %s %s\n", dim("["+host+"]"), bold(se.Email), dim("via search"))
 						}
 					}
+					// Named people on the site get a focused lookup for their
+					// own address when the site is still sparse.
+					peopleMu.Lock()
+					sitePeople := append([]PersonCandidate{}, peopleBySite[host]...)
+					peopleMu.Unlock()
+					sort.SliceStable(sitePeople, func(i, j int) bool {
+						return personRolePriority(sitePeople[i].Role) > personRolePriority(sitePeople[j].Role)
+					})
+					looked := 0
+					for _, pc := range sitePeople {
+						if looked >= 2 {
+							break
+						}
+						if strings.TrimSpace(pc.Name) == "" {
+							continue
+						}
+						looked++
+						for _, se := range personEmailsFromWeb(pc.Name, pc.Role, host, timeout) {
+							isNew, info := addLeadEmail(se.Email, host, se.Source, false)
+							dataMu.Lock()
+							if l := emailsByAddr[se.Email]; l != nil {
+								if l.PersonName == "" {
+									l.PersonName = pc.Name
+								}
+								if l.PersonRole == "" {
+									l.PersonRole = pc.Role
+								}
+								if !containsString(l.Context, "found via person web search") {
+									l.Context = append(l.Context, "found via person web search")
+								}
+							}
+							dataMu.Unlock()
+							if isNew && info.Kind == "personal" {
+								logf("  %s %s %s\n", dim("["+host+"]"), bold(se.Email), dim("for "+pc.Name))
+							}
+						}
+					}
 				})
 			}
 		}
@@ -873,13 +973,33 @@ func runOptions(o *Options) {
 		// Pattern guessing + SMTP RCPT verification: names discovered on the
 		// site become candidate business addresses; only mailboxes the mail
 		// server itself confirms are kept (no guessing without proof).
-		if o.Verify && o.Guess && o.SMTP && len(peopleBySite) > 0 {
-			peopleMu.Lock()
-			peopleCopy := make(map[string][]PersonCandidate, len(peopleBySite))
-			for k, v := range peopleBySite {
-				peopleCopy[k] = v
+		peopleMu.Lock()
+		allPeople := make(map[string][]PersonCandidate, len(peopleBySite))
+		for k, v := range peopleBySite {
+			allPeople[k] = append([]PersonCandidate{}, v...)
+		}
+		peopleMu.Unlock()
+		if len(allPeople) > 0 {
+			dataMu.Lock()
+			for host, people := range allPeople {
+				var siteLeads []*Lead
+				for _, l := range emailsByAddr {
+					if l.Site == host {
+						siteLeads = append(siteLeads, l)
+					}
+				}
+				attachPeopleToLeads(people, siteLeads)
 			}
-			peopleMu.Unlock()
+			dataMu.Unlock()
+		}
+		if o.Verify && o.Guess && o.SMTP && len(allPeople) > 0 {
+			dataMu.Lock()
+			currentLeads := make([]*Lead, 0, len(emailsByAddr))
+			for _, l := range emailsByAddr {
+				currentLeads = append(currentLeads, l)
+			}
+			dataMu.Unlock()
+			hints := patternHintsFromLeads(currentLeads)
 			addGuess := func(email, host, source, name, role, proof string) bool {
 				dataMu.Lock()
 				_, exists := emailsByAddr[email]
@@ -918,7 +1038,7 @@ func runOptions(o *Options) {
 				dataMu.Unlock()
 				return true
 			}
-			confirmed, unverified := guessVerifiedPatterns(peopleCopy, addGuess, 120, o.GuessUnverified, logf)
+			confirmed, unverified := guessVerifiedPatterns(allPeople, addGuess, 120, o.GuessUnverified, hints, logf)
 			if confirmed > 0 || unverified > 0 {
 				logf("  %s %d confirmed, %d unverified pattern lead(s)\n", magenta("Guess"), confirmed, unverified)
 			}
@@ -997,17 +1117,47 @@ func runOptions(o *Options) {
 		leads = filtered
 	}
 
-	// Verification
+	// Verification: syntax, MX routing, disposable check, and optional SMTP
+	// mailbox acceptance (never sends mail). Clearly invalid addresses are
+	// dropped; inconclusive results stay marked as unknown/unverified.
 	if o.Verify && len(leads) > 0 {
-		logf("\n%s %d email(s) ...\n", cyan("Verifying"), len(leads))
+		if o.SMTP {
+			logf("\n%s %d email(s) (DNS MX + SMTP mailbox + syntax) ...\n", cyan("Verifying"), len(leads))
+		} else {
+			logf("\n%s %d email(s) (DNS MX + syntax, SMTP off) ...\n", cyan("Verifying"), len(leads))
+		}
+		var countsMu sync.Mutex
+		counts := map[string]int{}
 		mapPool(leads, minInt(8, maxInt(2, o.Concurrency*2)), func(l *Lead) {
-			res := verifyEmail(l.Email, minDuration(timeout, 6*time.Second))
-			mx := res.MXValid
-			ver := res.Verified
-			l.MXValid = &mx
-			l.Verified = &ver
-			l.Gravatar = res.Gravatar
+			res := verifyAddress(l.Email, minDuration(timeout, 8*time.Second), o.SMTP)
+			applyVerification(l, res)
+			countsMu.Lock()
+			counts[res.Status]++
+			countsMu.Unlock()
 		})
+		filtered := leads[:0]
+		droppedInvalid := 0
+		for _, l := range leads {
+			if l.VerificationStatus == "invalid" {
+				droppedInvalid++
+				continue
+			}
+			filtered = append(filtered, l)
+		}
+		leads = filtered
+		parts := []string{}
+		for _, status := range []string{"valid", "domain_valid", "catchall", "unknown", "invalid"} {
+			if counts[status] > 0 {
+				parts = append(parts, fmt.Sprintf("%s=%d", status, counts[status]))
+			}
+		}
+		if len(parts) > 0 {
+			logf("  %s %s", dim("verification:"), strings.Join(parts, " · "))
+		}
+		if droppedInvalid > 0 {
+			logf(" %s %s", dim("·"), red(fmt.Sprintf("dropped %d invalid", droppedInvalid)))
+		}
+		logf("\n")
 	}
 
 	// AI lead review (personal emails only)
@@ -1023,7 +1173,7 @@ func runOptions(o *Options) {
 				end = len(leads)
 			}
 			batch := leads[start:end]
-			review := aiReviewLeads(batch, ai, o.Niche, o.Buyers)
+			review := aiReviewLeads(batch, ai, o.Niche, o.Buyers, o.IncludeRole)
 			if review == nil {
 				reviewFailed = true
 				kept = append(kept, batch...)
@@ -1052,7 +1202,7 @@ func runOptions(o *Options) {
 				if rev.Role != "" && l.PersonRole == "" {
 					l.PersonRole = rev.Role
 				}
-				if verdict == "personal" {
+				if verdict == "personal" || (o.IncludeRole && verdict == "role") {
 					kept = append(kept, l)
 				} else {
 					dropped++
@@ -1231,7 +1381,7 @@ func runOptions(o *Options) {
 		"generated_at": genAt,
 		"version":      version,
 		"query":        queryMap,
-		"stats":        map[string]any{"businesses": len(bizList), "emails": len(leads)},
+		"stats":        map[string]any{"businesses": len(bizList), "emails": len(leads), "sites_attempted": len(seeds), "failed_sites": len(failures), "duration_seconds": time.Since(startedAt).Seconds()},
 		"businesses":   bizPayload,
 		"leads":        leadRecs,
 		"failures":     failPayload,
@@ -1354,7 +1504,16 @@ func main() {
 				os.Exit(1)
 			}
 			return
-		case "menu", "interactive", "ui":
+		case "verify":
+			if err := runVerifyCommand(args[1:]); err != nil {
+				if errors.Is(err, flag.ErrHelp) {
+					return
+				}
+				fmt.Println(red("Verify failed: " + err.Error()))
+				os.Exit(1)
+			}
+			return
+		case "menu", "interactive", "ui", "workspace", "ws", "tui":
 			interactiveMenu()
 			return
 		}

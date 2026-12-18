@@ -40,7 +40,7 @@ OPTIONS
 
 ENVIRONMENT
   LEADFORGE_INSTALL_DIR   Same as --dir
-  LEADFORGE_VERSION       Version for remote "go install" (default: latest)
+  LEADFORGE_VERSION       Version for remote "go install" (default: master)
 EOF
 }
 
@@ -73,14 +73,19 @@ command -v go >/dev/null 2>&1 || fail "Go 1.25+ is required to build LeadForge. 
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd || pwd)
 TMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t leadforge)
-BIN="$TMP_DIR/$APP"
+BIN_NAME="$APP$(go env GOEXE)"
+BIN="$TMP_DIR/$BIN_NAME"
 
-if [ -f "$SCRIPT_DIR/go.mod" ] && [ -f "$SCRIPT_DIR/main.go" ] && grep -q '^module leadforge$' "$SCRIPT_DIR/go.mod" 2>/dev/null; then
+if [ -f "$SCRIPT_DIR/go.mod" ] && [ -f "$SCRIPT_DIR/main.go" ] && grep -Eq '^module (leadforge|github.com/chentaymane/LeadForge)$' "$SCRIPT_DIR/go.mod" 2>/dev/null; then
 	info "Building LeadForge from source…"
 	(cd "$SCRIPT_DIR" && go build -trimpath -ldflags "-s -w" -o "$BIN" .)
+	cp "$BIN" "$SCRIPT_DIR/$BIN_NAME.tmp"
+	chmod 755 "$SCRIPT_DIR/$BIN_NAME.tmp"
+	mv -f "$SCRIPT_DIR/$BIN_NAME.tmp" "$SCRIPT_DIR/$BIN_NAME"
+	ok "Updated project binary: $SCRIPT_DIR/$BIN_NAME"
 else
 	info "Installing LeadForge via go install…"
-	GOBIN="$TMP_DIR" go install "$MODULE@${LEADFORGE_VERSION:-latest}"
+	GOBIN="$TMP_DIR" go install "$MODULE@${LEADFORGE_VERSION:-master}"
 fi
 
 [ -x "$BIN" ] || fail "Build failed: no binary was produced."
@@ -96,7 +101,8 @@ if [ -z "$INSTALL_DIR" ]; then
 fi
 
 mkdir -p "$INSTALL_DIR" || fail "cannot create install folder: $INSTALL_DIR"
-TARGET="$INSTALL_DIR/$APP"
+INSTALL_DIR=$(cd "$INSTALL_DIR" && pwd)
+TARGET="$INSTALL_DIR/$BIN_NAME"
 cp "$BIN" "$TARGET.tmp"
 chmod 755 "$TARGET.tmp"
 mv -f "$TARGET.tmp" "$TARGET"

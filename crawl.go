@@ -69,6 +69,7 @@ var contactWords = []string{
 	"quem-somos", "uber-uns", "team-member", "staff-member", "management-team", "our-story",
 	"notre-histoire", "histoire", "company", "entreprise", "directeur", "owner", "founder",
 	"auteurs", "autor", "redaktion", "impressum", "anfahrt", "kontaktformular",
+	"author", "authors", "auteur", "auteures", "people", "team-members", "partners",
 }
 
 var commonPaths = []string{
@@ -76,12 +77,31 @@ var commonPaths = []string{
 	"/about", "/about-us", "/about/", "/about-us/", "/team", "/team/", "/our-team",
 	"/our-team/", "/meet-the-team", "/people", "/staff", "/leadership", "/management",
 	"/company", "/who-we-are", "/our-story", "/about/team",
+	"/about-us/team", "/company/team", "/team-members", "/meet-our-team",
+	"/people/", "/staff/", "/leadership-team", "/authors", "/author",
+	"/press", "/press-kit", "/media-kit",
 	"/imprint", "/impressum", "/legal-notice", "/mentions-legales",
 	"/politique-de-confidentialite", "/privacy-policy", "/qui-sommes-nous", "/a-propos",
 	"/notre-equipe", "/nos-agences", "/contactez-nous", "/nous-contacter",
 	"/kontakt", "/contacto", "/contatti", "/quienes-somos", "/nosotros", "/chi-siamo",
 	"/quem-somos", "/devis", "/quote", "/pricing", "/tarifs",
 	"/.well-known/security.txt",
+	"/contact/", "/contact.html", "/contact.php", "/contact-us.html",
+	"/about.html", "/about-us.html", "/about-us/", "/company/contact",
+	"/team.html", "/about/team/", "/about-us/team/", "/company/team/",
+	"/our-team/", "/team-members/", "/leadership/", "/management/", "/staff/",
+	"/people/", "/auteurs/", "/author/", "/redaction", "/redaction/",
+	"/impressum.html", "/mentions-legales.html", "/legal/", "/privacy/",
+	"/careers/", "/jobs/", "/equipe/", "/notre-equipe/", "/nos-equipes",
+	"/kontakt.html", "/contacto/", "/contatti/", "/quienes-somos/",
+	"/nosotros/", "/quem-somos/", "/chi-siamo/",
+	// Author/people archives and press/contact variants that often hold
+	// bylines and personal addresses.
+	"/blog/authors", "/authors/", "/author/admin", "/guest-authors",
+	"/reviews", "/testimonials", "/partners", "/suppliers", "/distributors",
+	"/wholesale", "/contact-us/contact", "/contact-us/team",
+	"/en/contact", "/en/about", "/en/team", "/fr/contact", "/de/kontakt",
+	"/es/contacto", "/it/contatti", "/nl/contact", "/pt/contato",
 }
 
 var trackingParams = map[string]bool{
@@ -139,8 +159,8 @@ func isContentPage(rawurl string) bool {
 	return true
 }
 
-var negPriorityRe = regexp.MustCompile(`(?i)/tag/|/category/|/author/|/page/\d|\?page=|\?p=|/wp-content/|/feed\b`)
-var contactBoostRe = regexp.MustCompile(`(?i)/contact\b|/about\b|/team\b|/kontakt\b|/impressum\b`)
+var negPriorityRe = regexp.MustCompile(`(?i)/tag/|/category/|/page/\d|\?page=|\?p=|/wp-content/|/feed\b`)
+var contactBoostRe = regexp.MustCompile(`(?i)/contact\b|/about\b|/team\b|/kontakt\b|/impressum\b|/author\b|/auteur\b|/staff\b|/people\b`)
 var anchorRe = regexp.MustCompile(`(?is)<a\b[^>]*href\s*=\s*["']?([^"'\s>]+)["']?[^>]*>(.*?)</a>`)
 var scriptSrcRe = regexp.MustCompile(`(?i)<script\b[^>]*src\s*=\s*["']([^"']+\.js(?:\?[^"']*)?)["']`)
 var locRe = regexp.MustCompile(`(?is)<loc>\s*([^<\s]+)\s*</loc>`)
@@ -282,7 +302,9 @@ func fetchSitemapDoc(rawurl string, timeout time.Duration) (pages []string, chil
 
 func preferredSitemapChild(rawurl string) bool {
 	low := strings.ToLower(rawurl)
-	for _, bad := range []string{"category", "tag", "attachment", "testimonial", "video", "review", "portfolio", "author"} {
+	// Author sitemaps list people pages and are among the best sources for
+	// personal addresses, so they are kept.
+	for _, bad := range []string{"category", "tag", "attachment", "testimonial", "video", "review", "portfolio"} {
 		if strings.Contains(low, bad) {
 			return false
 		}
@@ -456,7 +478,15 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 		if err != nil || final == "" {
 			return
 		}
-		if visited[final] || queued[final] {
+		if visited[final] {
+			return
+		}
+		if queued[final] {
+			for i := range queue {
+				if queue[i].url == final && priority > queue[i].priority {
+					queue[i].priority = priority
+				}
+			}
 			return
 		}
 		if !strings.HasPrefix(u.Scheme, "http") || !isSameSite(final, seed.String()) {
@@ -473,6 +503,9 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 	}
 
 	enqueue(seed.String(), 1000)
+	if seed.Path != "" && seed.Path != "/" {
+		enqueue(seed.Scheme+"://"+seed.Host+"/", 900)
+	}
 	if opts.Sitemap {
 		for _, u := range discoverSitemapURLs(seed, opts.Timeout) {
 			au, err := url.Parse(u)
@@ -494,7 +527,8 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 	if opts.Probe {
 		origin := seed.Scheme + "://" + seed.Host
 		for _, p := range commonPaths {
-			enqueue(origin+p, 45)
+			// Prefer published contact links over guessed paths.
+			enqueue(origin+p, 18)
 		}
 	}
 
@@ -504,12 +538,24 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 	fetchedPages := 0
 	lastErr := ""
 	var readerCalls int32
-	maxRequests := opts.MaxPages*4 + 80
+	maxRequests := minInt(72, opts.MaxPages*3+12)
 
 	for len(queue) > 0 && requestsMade < maxRequests && fetchedPages < opts.MaxPages && !isCancelled() {
 		sort.SliceStable(queue, func(i, j int) bool { return queue[i].priority > queue[j].priority })
-		batch := make([]queueItem, 0, concurrency)
-		for len(batch) < concurrency && len(queue) > 0 && requestsMade < maxRequests {
+		batchSize := concurrency
+		if remaining := opts.MaxPages - fetchedPages; remaining < batchSize {
+			batchSize = remaining
+		}
+		// Fetch the seed alone first so published contact links discovered on it
+		// can outrank guessed probe paths before the page budget is spent.
+		if fetchedPages == 0 && len(queue) > 0 && queue[0].priority >= 1000 {
+			batchSize = 1
+		}
+		if fetchedPages == 0 && requestsMade >= 12 {
+			break
+		}
+		batch := make([]queueItem, 0, batchSize)
+		for len(batch) < batchSize && len(queue) > 0 && requestsMade < maxRequests {
 			it := queue[0]
 			queue = queue[1:]
 			queued[it.url] = false
@@ -551,8 +597,7 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 					// Blocked/timed-out sites: fall back to the text proxy, but
 					// only for the seed and high-priority contact pages so the
 					// extra latency stays bounded.
-					if opts.Reader && (it.url == seedURL || it.priority >= 45) && atomic.LoadInt32(&readerCalls) < 8 {
-						atomic.AddInt32(&readerCalls, 1)
+					if opts.Reader && status != 404 && status != 410 && (it.url == seedURL || it.priority >= 70) && atomic.AddInt32(&readerCalls, 1) <= 2 {
 						if _, rbody, rerr := fetchReader(it.url, opts.Timeout); rerr == nil && rbody != "" {
 							results[i] = fetchRes{it: it, ok: true, finalURL: it.url, html: rbody}
 							return
@@ -603,7 +648,11 @@ func crawlSite(seedInput string, opts CrawlOpts) (*SiteResult, error) {
 				if p <= 0 {
 					p = 1
 				}
-				enqueue(l.URL, 10+p)
+				priority := 10 + p
+				if p >= 25 {
+					priority = 70 + p
+				}
+				enqueue(l.URL, priority)
 			}
 
 			if opts.JS && fetchedPages <= 6 {

@@ -6,29 +6,32 @@ type SiteFailure struct {
 }
 
 type Lead struct {
-	Email        string
-	Local        string
-	Domain       string
-	Kind         string // "personal" or "role"
-	IsRole       bool
-	IsPersonal   bool
-	IsFreeMail   bool
-	Confidence   float64
-	Site         string
-	Sources      []string
-	Context      []string
-	PersonName   string
-	PersonRole   string
-	Verified     *bool
-	MXValid      *bool
-	Gravatar     *bool
-	SMTP         string
-	AIVerdict    string
-	AIReason     string
-	AIConfidence *float64
-	AIExtracted  bool
-	PatternGuess bool
-	Score        int
+	Email              string
+	Local              string
+	Domain             string
+	Kind               string // "personal" or "role"
+	IsRole             bool
+	IsPersonal         bool
+	IsFreeMail         bool
+	Confidence         float64
+	Site               string
+	Sources            []string
+	Context            []string
+	PersonName         string
+	PersonRole         string
+	Verified           *bool
+	MXValid            *bool
+	Gravatar           *bool
+	SMTP               string
+	VerificationStatus string
+	VerificationReason string
+	Disposable         bool
+	AIVerdict          string
+	AIReason           string
+	AIConfidence       *float64
+	AIExtracted        bool
+	PatternGuess       bool
+	Score              int
 }
 
 type Outreach struct {

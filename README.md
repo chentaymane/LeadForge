@@ -46,7 +46,7 @@ LeadForge only exports discovered or tool-verified data. The AI model can choose
 ### One-line installer (Linux / macOS)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chentaymane/LeadForge/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/chentaymane/LeadForge/master/install.sh | sh
 ```
 
 Or from a clone:
@@ -58,6 +58,9 @@ Or from a clone:
 The installer builds LeadForge with Go 1.25+ and installs `leadforge` onto your `PATH`
 (`/usr/local/bin` when writable, otherwise `~/.local/bin`), adding the folder to your shell
 profile when needed. Open a new terminal and run `leadforge` from any directory.
+From a source checkout it also refreshes `./leadforge` in the project root from the
+same build. The PowerShell installer likewise refreshes the root `leadforge.exe`.
+Remote installs use the `master` branch by default; set `LEADFORGE_VERSION` to choose another revision.
 
 Options: `--dir <folder>`, `--no-modify-path`, `LEADFORGE_INSTALL_DIR`.
 
@@ -73,7 +76,7 @@ On Git Bash, use `./install.sh` instead.
 ### Go install / manual build
 
 ```bash
-go install github.com/chentaymane/LeadForge@latest
+go install github.com/chentaymane/LeadForge@master
 leadforge install            # copy the binary onto PATH so it works from any folder
 ```
 
@@ -81,7 +84,7 @@ Or build and install locally:
 
 ```bash
 go build -trimpath -o leadforge .
-leadforge install            # installs into /usr/local/bin or ~/.local/bin and fixes PATH
+./leadforge install          # installs this local build onto PATH
 make install                 # alternative: PREFIX=~/.local make install
 ```
 
@@ -110,6 +113,7 @@ leadforge                              # interactive menu (default)
 leadforge setup                        # add/change AI key (optional but recommended)
 leadforge providers                    # list all providers & key env vars
 leadforge config                       # show saved configuration
+leadforge verify --file leads.csv       # check an existing TXT/CSV/JSON list
 leadforge doctor                       # check config, storage, and AI connectivity
 leadforge --niche "bookstores in Paris" --limit 15 --verify
 leadforge --buyers --niche "coloring books" --location "Paris" --verify
@@ -131,8 +135,10 @@ When a site hides its inbox, LeadForge looks in the places addresses and names u
 
 - **Deep crawl** — contact/about/team/people/legal pages, expanded path probing, sitemap indexes (followed as discovery only, never fetched as pages), JSON-LD, author metadata, JS bundles, and obfuscated emails (`[at]`, `(at)`, `{at}`, ` at ` / ` dot `, HTML entities, Cloudflare `data-cfemail` and `email-protection#…`, base64 and `"name" + "@" + "domain"` JS strings).
 - **Web search** — per business, searches the public web for `"@domain"` and harvests addresses from result snippets (directories, press pages, profiles). `--no-email-search` disables it.
+- **Smart linking & pattern learning** — names are inferred from name-shaped personal addresses, team-page names are matched to existing addresses, and each domain's observed convention (`first.last@`, `flast@`, …) is tried first for other staff. Named people on sparse sites also get targeted web lookups, and addresses visible in niche search snippets are collected directly.
 - **WordPress REST users** — `wp-json/wp/v2/users` often exposes staff display names; `security.txt` sometimes carries a personal security contact.
-- **Name → SMTP-verified pattern guesses** — for people whose names were discovered on the site, generates `first.last@`, `flast@`, `first@`, … candidates and asks the domain's **mail server (SMTP RCPT)** whether the mailbox exists. Confirmed addresses are kept and marked `pattern_guess` with `smtp=valid`; a Gravatar hit also counts as confirmation. Catch-all domains are rejected. If a server refuses the verification connection (missing reverse DNS is common), `--guess-unverified` instead keeps the single most likely pattern per person, clearly marked `smtp=unknown` so you can review it. `--no-guess` / `--no-smtp` disable this; it runs with `--verify`.
+- **Other public extras** — `robots.txt`, `humans.txt`, RDAP, RSS/Atom author feeds, JSON-LD `Person` nodes, and bylines.
+- **Name → SMTP-verified pattern guesses** — for people whose names were discovered on the site, generates `first.last@`, `flast@`, `first@`, … candidates and asks the domain's **mail server (SMTP RCPT)** whether the mailbox exists. Confirmed addresses are kept and marked `pattern_guess` with `smtp=valid`; a Gravatar profile alone never confirms mailbox deliverability. Catch-all domains remain unconfirmed. If a server refuses the verification connection (missing reverse DNS is common), `--guess-unverified` instead keeps the single most likely pattern per person, clearly marked `smtp=unknown` so you can review it. `--no-guess` / `--no-smtp` disable this; it runs with `--verify`.
 
 ## Responsible use
 
@@ -184,8 +190,8 @@ Agent actions:
 | `crawl_site` | Deep-crawls a website (contact/about/team/legal pages, sitemap, JS bundles) and extracts emails, people (name + role) and business info. |
 | `fetch_page` | Fetches one specific page found earlier (e.g. a team page). |
 | `deep_person` | Many targeted searches for one named person's real email (domain + free-mail). |
-| `guess_patterns` | Generates name/domain email patterns (`first.last@`, `flast@`, `first@`…) and **verifies** each via DNS MX + SMTP RCPT / Gravatar. Only proven patterns are kept as leads (`--guess-unverified` keeps one clearly marked best guess); marked `pattern_guess`. |
-| `verify_email` | Verifies one email (MX + Gravatar). |
+| `guess_patterns` | Generates name/domain email patterns (`first.last@`, `flast@`, `first@`…) and **verifies** each via DNS mail routing + SMTP RCPT. Only proven patterns are kept as leads (`--guess-unverified` keeps one clearly marked best guess); marked `pattern_guess`. |
+| `verify_email` | Checks mail routing and optional SMTP recipient acceptance. |
 | `done` | Stops and summarizes. |
 
 ```bash
@@ -217,7 +223,24 @@ leadforge --agent --url https://bookshop.com --pitch "I publish adult coloring b
 
 ## Verification & filtering
 
-- `--verify` — DNS MX (with DNS-over-HTTPS fallback) + Gravatar check.
+- `--verify` — syntax, DNS mail routing and SMTP recipient acceptance. `--no-smtp` checks domain routing only.
+- `verified=true` requires recipient acceptance and rejection of a random control address. MX and profile matches alone never set it. Acceptance is not a delivery guarantee.
+- `verification_status` / `verification_reason` explain `valid`, `domain_valid`, `catchall`, `unknown`, or `invalid`. Temporary failures and policy blocks stay inconclusive.
+- Null MX rejects mail; A/AAAA routing is supported when MX is absent. Repeated domain lookups are cached. Disposable and role addresses are flagged separately.
+
+Verify your existing lists from the classic menu (option 9), or directly:
+
+```sh
+leadforge verify --file leads.csv --out checked
+leadforge verify --file leads.json --smtp --out checked
+leadforge verify --email "buyer@shop.com,owner@shop.com" --json --out checked
+```
+
+TXT, CSV with an `email` column, and LeadForge JSON are supported. Duplicates are removed;
+invalid entries remain in verification reports. Each run writes CSV and JSON. SMTP probes
+never send DATA or deliver a message. Known invalid contacts are excluded from discovery
+exports after verification; catch-all and unknown contacts remain clearly labeled.
+
 - `--min-score <n>` — filter by lead score (0-100).
 
 ## Output
@@ -285,7 +308,8 @@ fallback; set `NO_COLOR=1`, `CI=1`, or `LEADFORGE_NO_ANIMATION=1` to disable ani
 6. Show configuration
 7. Show AI providers & key env vars
 8. Run diagnostics
-9. Exit
+9. Verify an existing email list
+10. Exit
 
 ## Development
 
@@ -296,8 +320,8 @@ make install      # installs to /usr/local/bin (or: make install PREFIX=~/.local
 go test ./...
 ```
 
-`go install github.com/chentaymane/LeadForge@latest && leadforge install` is the quickest way
-to install a globally callable release binary. The repository also includes
+`go install github.com/chentaymane/LeadForge@master && leadforge install` is the quickest way
+to install the current source build as a globally callable binary. The repository also includes
 [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), a [MIT license](LICENSE), and
 GitHub Actions CI. Configuration automatically migrates from `~/.mail-scraper` to `~/.leadforge`
 when no explicit config directory is set.

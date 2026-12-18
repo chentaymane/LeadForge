@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -20,7 +21,7 @@ import (
 )
 
 const (
-	version    = "6.1.0"
+	version    = "6.2.0"
 	appName    = "LeadForge"
 	appCommand = "leadforge"
 )
@@ -253,6 +254,13 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func resolveInputPath(cwd, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(cwd, path)
 }
 
 // mapPool runs fn concurrently over items using at most n workers.

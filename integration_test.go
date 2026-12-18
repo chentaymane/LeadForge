@@ -227,7 +227,7 @@ func TestExtractAndOutputs(t *testing.T) {
 	}
 }
 
-func TestAISetupAndRescue(t *testing.T) {
+func TestAISetupAndEvidenceReview(t *testing.T) {
 	var expandCalls, analyzeCalls, reviewCalls, outreachCalls, pingCalls int32
 
 	aiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -317,11 +317,11 @@ func TestAISetupAndRescue(t *testing.T) {
 		t.Errorf("setup did not test AI connection")
 	}
 
-	// website with no emails in HTML -> AI rescue path
+	// Published address without company metadata -> AI analysis and review.
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		if r.URL.Path == "/" {
-			fmt.Fprint(w, `<html><head><title>Books Corner — Bookstore</title></head><body><h1>Books Corner</h1><p>Independent bookshop. Contact us through the form.</p></body></html>`)
+			fmt.Fprint(w, `<html><body><p>Independent bookshop. Alice Martin, owner: alice@acme-books.com.</p></body></html>`)
 			return
 		}
 		http.NotFound(w, r)
