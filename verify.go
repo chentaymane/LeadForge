@@ -590,6 +590,8 @@ func smtpRCPT(host, rcpt string, timeout time.Duration) (int, string, error) {
 		return 0, "", err
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(runContext, func() { _ = conn.Close() })
+	defer stop()
 	return smtpRCPTSession(conn, rcpt, timeout)
 }
 

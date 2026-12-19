@@ -17,3 +17,6 @@ lead.*
 leadforge-runs/
 verified.csv
 verified.json
+
+# Checkpoints from target/time-budget runs
+*.progress.json

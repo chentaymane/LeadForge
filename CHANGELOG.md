@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.3.0
+
+- Add email targets and overall time budgets to the classic menu and CLI (`--target 50 --duration 30m`). Continue across search rounds until the goal, deadline, or cancellation, with clear partial-result reporting.
+- Keep unused candidates, rotate focused searches, avoid revisiting sites, and back off after empty rounds. Count deduplicated contacts after filtering and verification; unconfirmed guesses cannot satisfy the target.
+- Continue standard discovery after the AI planning budget or early `done`, preserving its collected leads.
+- Save progress snapshots per batch, display periodic progress, and cancel queued work and active SMTP sessions promptly at the deadline or Ctrl+C.
+- Make published business inboxes selectable in the classic menu and skip unnecessary enrichment once a target-run site has a matching contact.
+- Add deterministic tests for 50-contact discovery across multiple searches, empty rounds, rejected and duplicate contacts, deadlines, cancellation, checkpoints, and AI handoff.
+
 ## 6.2.0
 
 - Restore the classic interactive menu as the default; remove the full-screen workspace. Add an existing-list verification action to the classic menu.

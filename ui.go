@@ -457,7 +457,7 @@ func printRunSummary(o *Options) {
 		fmt.Printf("  %s %s\n", dim("Websites  :"), strings.Join(o.Urls, ", "))
 	}
 	if o.Niche != "" {
-		fmt.Printf("  %s %d business(es) · max %d pages each\n", dim("Scope     :"), o.Limit, o.MaxPages)
+		fmt.Printf("  %s %d matching emails · %s time budget · max %d pages per site\n", dim("Goal      :"), o.Target, campaignDuration(o), o.MaxPages)
 	} else {
 		fmt.Printf("  %s max %d pages per site\n", dim("Scope     :"), o.MaxPages)
 	}
@@ -564,13 +564,24 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		fmt.Println()
 		hr("Run settings")
 		if o.Niche != "" {
-			if n, err := strconv.Atoi(prompt.ask("Max business results", "12")); err == nil && n > 0 {
-				o.Limit = n
+			n, err := strconv.Atoi(prompt.ask("Target number of matching emails", "50"))
+			if err != nil || n <= 0 {
+				fmt.Println(yellow("  Enter a positive email target."))
+				return
 			}
+			o.Target = n
+			duration, err := time.ParseDuration(prompt.ask("Time budget (e.g. 30m or 2h)", "30m"))
+			if err != nil || duration <= 0 {
+				fmt.Println(yellow("  Enter a positive duration such as 30m or 2h."))
+				return
+			}
+			o.Duration = duration
+			fmt.Println(dim("  Keeps trying new sources until the email target or time budget is reached."))
 		}
 		if n, err := strconv.Atoi(prompt.ask("Max pages per business", "14")); err == nil && n > 0 {
 			o.MaxPages = n
 		}
+		o.IncludeRole = prompt.confirm("Include published business inboxes (shop, purchasing, contact)?", o.Buyers)
 		o.Verify = prompt.confirm("Verify emails (mail routing and SMTP recipient acceptance)?", false)
 		if o.Verify {
 			o.GuessUnverified = prompt.confirm("If a mail server refuses verification, keep the single best guess per person?", false)
@@ -588,7 +599,7 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 			}
 		}
 		if isAgent {
-			if n, err := strconv.Atoi(prompt.ask("Max agent steps", strconv.Itoa(o.AgentSteps))); err == nil && n > 0 {
+			if n, err := strconv.Atoi(prompt.ask("AI planning steps (discovery continues afterward toward the goal)", strconv.Itoa(o.AgentSteps))); err == nil && n > 0 {
 				if n > 40 {
 					n = 40
 				}

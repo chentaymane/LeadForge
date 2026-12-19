@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	version    = "6.2.0"
+	version    = "6.3.0"
 	appName    = "LeadForge"
 	appCommand = "leadforge"
 )
@@ -282,12 +282,20 @@ func mapPool[T any](items []T, concurrency int, fn func(T)) {
 		go func() {
 			defer wg.Done()
 			for idx := range ch {
+				if isCancelled() {
+					continue
+				}
 				fn(items[idx])
 			}
 		}()
 	}
+sendItems:
 	for i := range items {
-		ch <- i
+		select {
+		case ch <- i:
+		case <-runContext.Done():
+			break sendItems
+		}
 	}
 	close(ch)
 	wg.Wait()

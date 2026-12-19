@@ -932,7 +932,7 @@ func (s *agentState) toolGuessPatterns(name, domain string) string {
 	return b.String()
 }
 
-const agentSystemPrompt = `You are an AUTONOMOUS EMAIL AGENT for lead generation. Goal: find PERSONAL email addresses of real people (owners, founders, managers, staff) at relevant businesses. NO business/role inboxes (info@, contact@, sales@, support@, hello@, admin@, noreply@) as leads.
+const agentSystemPrompt = `You are an AUTONOMOUS EMAIL AGENT for lead generation. Goal: find published email addresses at relevant businesses. By default focus on personal contacts (owners, founders, managers, staff). When the task explicitly includes role inboxes, retain relevant published shop, purchasing, sales and contact addresses too. Never invent contacts.
 
 You act by returning EXACTLY ONE JSON action per turn. Do NOT write free text. Tools do the real fetching and verification for you. Never invent email addresses yourself — only tools produce emails.
 
@@ -943,7 +943,7 @@ Available actions (return exactly one):
 {"action":"deep_person","name":"Full Name","domain":"business.com"} — targeted searches for a person's real email (gmail/outlook/domain).
 {"action":"guess_patterns","name":"Full Name","domain":"business.com"} — generate email patterns for a person (first.last@, f.last@, first@) AND verify them. Only proven patterns are kept as leads. Use ONLY when you learned both a person's name and their business domain.
 {"action":"verify_email","email":"..."} — verify one email (mail routing and optional SMTP acceptance).
-{"action":"done","summary":"..."} — you have enough personal emails (or exhausted reasonable options), stop and summarize findings with names + roles.
+{"action":"done","summary":"..."} — finish this planning phase and summarize findings. The application checks the actual email target after filtering and continues discovery if needed.
 
 Strategy:
 1. Use the provided websites first; otherwise use search_web to find relevant business sites, then crawl_site the candidate domains it returns.
@@ -959,7 +959,6 @@ Keep steps focused; never repeat an action or query you already tried. Work effi
 
 func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*Lead, businesses map[string]*Business, failures []SiteFailure) {
 	state := newAgentState(o, ai)
-	state.seeds = append(state.seeds, o.Urls...)
 
 	task := ""
 	if o.Niche != "" {
@@ -985,7 +984,11 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 	if o.IncludeRole {
 		task += "\nAlso retain relevant published role inboxes, especially purchasing and shop contacts."
 	}
-	task += fmt.Sprintf("\nTarget up to %d distinct relevant businesses.", o.Limit)
+	if o.Target > 0 {
+		task += fmt.Sprintf("\nEmail goal: %d unique matching contacts, not %d sites visited. Keep exploring new relevant businesses when a site has no usable emails. The controller will verify and filter results before counting them. Unconfirmed guesses cannot satisfy this goal.", o.Target, o.Target)
+	} else {
+		task += fmt.Sprintf("\nTarget up to %d distinct relevant businesses.", o.Limit)
+	}
 	task += fmt.Sprintf("\nMax steps available: %d. Start now.", o.AgentSteps)
 
 	msgs := []ChatMessage{
@@ -1001,14 +1004,21 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 	completed := false
 	summary := ""
 	seenActions := map[string]bool{}
+	consecutiveErrors := 0
 	for step := 1; step <= maxSteps && !isCancelled(); step++ {
 		msgs = compactAgentMessages(msgs, 28000)
 		raw, err := aiChatMessages(ai, msgs, 1100, 0.25, 90*time.Second)
 		if err != nil {
+			consecutiveErrors++
 			state.logf("  %s step %d: %s\n", red("AGENT"), step, err.Error())
+			if consecutiveErrors >= 3 {
+				state.logf("  %s\n", yellow("AI provider failed repeatedly; ending the planning phase."))
+				break
+			}
 			msgs = append(msgs, ChatMessage{Role: "user", Content: "Previous request errored: " + err.Error() + ". Reply with NEXT action JSON."})
 			continue
 		}
+		consecutiveErrors = 0
 		parsed, ok := parseJSONLoose(raw).(map[string]any)
 		if !ok {
 			msgs = append(msgs, ChatMessage{Role: "user", Content: "Not valid JSON. Return exactly one JSON action object only."})

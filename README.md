@@ -115,7 +115,7 @@ leadforge providers                    # list all providers & key env vars
 leadforge config                       # show saved configuration
 leadforge verify --file leads.csv       # check an existing TXT/CSV/JSON list
 leadforge doctor                       # check config, storage, and AI connectivity
-leadforge --niche "bookstores in Paris" --limit 15 --verify
+leadforge --niche "bookstores in Paris" --target 50 --duration 30m --verify
 leadforge --buyers --niche "coloring books" --location "Paris" --verify
 leadforge --url https://bookshop.com --verify --out leads
 ```
@@ -200,7 +200,7 @@ leadforge --agent --niche "bookstores in Paris" --steps 20 --verify
 leadforge --agent --url https://bookshop.com --pitch "I publish adult coloring books"
 ```
 
-- `--steps <n>` — max agent steps (default 14, max 40).
+- `--steps <n>` — AI planning budget (default 14, max 40). With `--target` or `--duration`, the standard discovery pipeline continues afterward if needed; an AI `done` response cannot end the overall run early.
 - Agent-found leads go through the same personal-email filter, verification, QA, scoring and output pipeline.
 - `--agent` requires an AI provider; without one it falls back to the standard pipeline with a note.
 
@@ -210,7 +210,9 @@ leadforge --agent --url https://bookshop.com --pitch "I publish adult coloring b
 - `--buyers` — treat `--niche` as your product; find businesses that could buy/resell it. `--location <place>` adds a location.
 - `--url, -u <url>` — scrape one or more websites (comma-separated or repeated).
 - `--file, -f <path>` — file with URLs/domains, one per line.
-- `--limit <n>` — max business sites for niche search (default 12).
+- `--target <n>` (or `--goal`) — keep searching for this many unique matching emails. Counts contacts after your filters and verification; duplicates, rejected contacts and unconfirmed guesses do not count.
+- `--duration <time>` (or `--time-budget`) — overall run budget such as `30m` or `2h`. A target defaults to a 30-minute budget. With a duration alone, continue discovery until the deadline.
+- `--limit <n>` — sites per search pass (default 12). Target/time-budget runs use batches of up to four sites, retain unused candidates, and keep searching across batches. This flag is not an email target.
 - `--include-directories` — keep directory/social/article results (filtered out by default).
 
 ## Crawling & concurrency
@@ -325,3 +327,17 @@ to install the current source build as a globally callable binary. The repositor
 [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), a [MIT license](LICENSE), and
 GitHub Actions CI. Configuration automatically migrates from `~/.mail-scraper` to `~/.leadforge`
 when no explicit config directory is set.
+
+## Search until a goal or deadline
+
+```bash
+leadforge --buyers --niche "coloring books" --location "United Kingdom" --target 50 --duration 30m --include-role --verify --no-smtp
+```
+
+The classic menu asks for an email target and time budget for niche/buyer searches. Buyer mode offers published business inboxes (shop, purchasing, contact), which can be more useful than restricting a run to named employees.
+
+LeadForge keeps a queue of unused candidate websites, varies follow-up searches within the requested niche and location, and excludes recently visited domains. Empty rounds back off and retry until the deadline. It reports progress during long searches and checks the goal after each batch; a final batch can produce more than the requested number.
+
+Each batch saves `<output>.progress.json`. The final exports include `run` metadata and a stop reason: `target_reached`, `time_limit`, `cancelled`, `sources_exhausted`, or `completed`. Ctrl+C cancels active requests and exports partial results. A finite list of supplied URLs can end with `sources_exhausted`; it does not expand to unrelated businesses. Runs without a target or duration retain the single-pass behavior.
+
+A target is a desired result, not a promise that the public web contains that many matching contacts. Blocked engines, unavailable sites, and your filters can leave fewer results at the deadline. Published contacts with inconclusive verification remain labelled unknown; an MX record does not prove a working mailbox. Progress files are local snapshots, not automatic resume files.

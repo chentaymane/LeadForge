@@ -1,5 +1,7 @@
 package main
 
+import "time"
+
 type SiteFailure struct {
 	Seed  string `json:"seed"`
 	Error string `json:"error"`
@@ -65,6 +67,9 @@ type Options struct {
 	Names              []string
 	NameFiles          []string
 	Domain             string
+	Target             int
+	Duration           time.Duration
+	ArgumentErrors     []string
 	Limit              int
 	MaxPages           int
 	Probe              bool
