@@ -1,5 +1,13 @@
 # Changelog
 
+## 6.4.0
+
+- Add a template email sender using go-mail v0.8.2, with required TLS, SMTP account setup, text/HTML personalization, EML previews, test-address isolation, suppression lists and a persistent delivery log.
+- Default to preview; actual delivery requires `--send` or the menu send action. Repeated runs skip prior attempts, and uncertain delivery is never automatically retried.
+- Preserve contact fields through verification, support TSV/semicolon CSV/BOM JSON, export a ready list, and save partial verification results on cancellation or a time limit.
+- Validate templates and headers before SMTP, preserve negative/suppression flags when deduplicating, and distinguish SMTP acceptance from final delivery.
+- Update the Go toolchain requirement for the patched mail dependency and include third-party license notices.
+
 ## 6.3.0
 
 - Add email targets and overall time budgets to the classic menu and CLI (`--target 50 --duration 30m`). Continue across search rounds until the goal, deadline, or cancellation, with clear partial-result reporting.

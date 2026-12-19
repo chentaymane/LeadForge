@@ -32,8 +32,12 @@ func helpText() string {
   leadforge install                      Install the binary onto PATH so "leadforge" works anywhere
   leadforge providers                    List all supported AI providers & their key env vars
   leadforge config                       Show current configuration
+  leadforge licenses                     Show embedded third-party notices
   leadforge doctor                       Check local configuration and AI connectivity
   leadforge menu                         Open the interactive menu
+  leadforge send setup                   Configure an SMTP sender account
+  leadforge send init                    Create editable email templates
+  leadforge send --help                  Preview and send personalized messages
   leadforge verify --file leads.csv       Verify an existing email list
   leadforge verify --file leads.json --smtp  Also check recipient acceptance
 
@@ -744,6 +748,9 @@ func main() {
 	if len(args) > 0 {
 		first := strings.ToLower(args[0])
 		switch first {
+		case "licenses":
+			printLicenses()
+			return
 		case "providers", "keys":
 			o := parseArgs(args[1:])
 			printBanner("")
@@ -768,6 +775,15 @@ func main() {
 		case "install":
 			if err := runSelfInstall(args[1:]); err != nil {
 				fmt.Println(red("Install failed: " + err.Error()))
+				os.Exit(1)
+			}
+			return
+		case "send":
+			if err := runSendCommand(args[1:]); err != nil {
+				if errors.Is(err, flag.ErrHelp) {
+					return
+				}
+				fmt.Fprintln(os.Stderr, "Send failed: "+err.Error())
 				os.Exit(1)
 			}
 			return

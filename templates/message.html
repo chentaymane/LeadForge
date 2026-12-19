@@ -1,0 +1,9 @@
+<!doctype html>
+<html><body>
+<p>Hi {{or .first_name "there"}},</p>
+<p>I'm reaching out to {{or .business_name "your team"}} about our coloring books.<br>
+Would you like a short catalogue and wholesale details?</p>
+<p>Best,<br>{{.sender_name}}<br>{{.sender_email}}</p>
+<p style="color:#666;font-size:12px">If you prefer not to hear from us, reply "unsubscribe".
+{{if .unsubscribe_url}}<a href="{{.unsubscribe_url}}">Unsubscribe</a>{{end}}</p>
+</body></html>

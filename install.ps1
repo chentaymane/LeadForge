@@ -33,7 +33,7 @@ OPTIONS
 }
 
 if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
-    throw "Go 1.25+ is required to build LeadForge. Install it from https://go.dev/dl/ and re-run."
+    throw "Go 1.26.10+ is required to build LeadForge. Install it from https://go.dev/dl/ and re-run."
 }
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path

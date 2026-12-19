@@ -69,7 +69,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-command -v go >/dev/null 2>&1 || fail "Go 1.25+ is required to build LeadForge. Install it from https://go.dev/dl/ and re-run."
+command -v go >/dev/null 2>&1 || fail "Go 1.26.10+ is required to build LeadForge. Install it from https://go.dev/dl/ and re-run."
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd || pwd)
 TMP_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t leadforge)

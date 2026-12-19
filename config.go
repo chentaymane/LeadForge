@@ -14,7 +14,8 @@ type AISaved struct {
 }
 
 type Config struct {
-	AI *AISaved `json:"ai,omitempty"`
+	Sender *SenderConfig `json:"sender,omitempty"`
+	AI     *AISaved      `json:"ai,omitempty"`
 }
 
 func configDir() string {

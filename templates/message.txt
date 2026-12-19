@@ -1,0 +1,11 @@
+Hi {{or .first_name "there"}},
+
+I'm reaching out to {{or .business_name "your team"}} about our coloring books.
+Would you like a short catalogue and wholesale details?
+
+Best,
+{{.sender_name}}
+{{.sender_email}}
+
+If you prefer not to hear from us, reply "unsubscribe".
+{{if .unsubscribe_url}}You can also unsubscribe here: {{.unsubscribe_url}}{{end}}

@@ -1,12 +1,14 @@
 package main
 
 import (
-	"encoding/csv"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,83 +17,6 @@ import (
 type VerificationRow struct {
 	Email string `json:"email"`
 	VerifyResult
-}
-
-// Accept LeadForge JSON, arrays of addresses/objects, CSV with an email column,
-// and one-address-per-line text. Invalid entries remain visible in the report.
-func readEmailList(data []byte) ([]string, error) {
-	text := strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff"))
-	var emails []string
-	if strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
-		var value any
-		if err := json.Unmarshal(data, &value); err != nil {
-			return nil, fmt.Errorf("invalid JSON: %w", err)
-		}
-		var collect func(any)
-		collect = func(v any) {
-			switch x := v.(type) {
-			case string:
-				emails = append(emails, x)
-			case []any:
-				for _, it := range x {
-					collect(it)
-				}
-			case map[string]any:
-				if e, ok := x["email"].(string); ok {
-					emails = append(emails, e)
-				} else if v, ok := x["leads"]; ok {
-					collect(v)
-				} else if v, ok := x["emails"]; ok {
-					collect(v)
-				}
-			}
-		}
-		collect(value)
-	} else {
-		reader := csv.NewReader(strings.NewReader(text))
-		reader.FieldsPerRecord = -1
-		rows, err := reader.ReadAll()
-		if err != nil {
-			return nil, fmt.Errorf("invalid CSV/text: %w", err)
-		}
-		column := -1
-		if len(rows) > 0 {
-			for i, h := range rows[0] {
-				if strings.EqualFold(strings.TrimSpace(h), "email") {
-					column = i
-					rows = rows[1:]
-					break
-				}
-			}
-		}
-		for _, row := range rows {
-			if column >= 0 {
-				if column < len(row) {
-					emails = append(emails, row[column])
-				}
-				continue
-			}
-			for _, cell := range row {
-				emails = append(emails, strings.Split(cell, ";")...)
-			}
-		}
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, email := range emails {
-		email = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(email, "\ufeff")))
-		if email != "" && !seen[email] {
-			out = append(out, email)
-			seen[email] = true
-		}
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("no email addresses found; use TXT, CSV with an email column, or LeadForge JSON")
-	}
-	if len(out) > 10000 {
-		return nil, fmt.Errorf("maximum 10,000 addresses per batch")
-	}
-	return out, nil
 }
 
 func verifyStatusLabel(status string) string {
@@ -135,6 +60,8 @@ func runVerifyCommand(args []string) error {
 	out := fs.String("out", "verified", "output base path")
 	smtp := fs.Bool("smtp", false, "check SMTP mailbox acceptance (never sends a message)")
 	asJSON := fs.Bool("json", false, "print JSON")
+	workers := fs.Int("workers", 6, "parallel verification workers (1-32)")
+	duration := fs.Duration("duration", 0, "overall time budget; saves partial results when reached")
 	timeout := fs.Duration("timeout", 6*time.Second, "timeout per network operation")
 	fs.Usage = func() { verifyUsage(fs) }
 	if err := fs.Parse(args); err != nil {
@@ -153,75 +80,134 @@ func runVerifyCommand(args []string) error {
 		fs.Usage()
 		return fmt.Errorf("provide --email or --file")
 	}
-	var data []byte
+	if strings.TrimSpace(*out) == "" {
+		return fmt.Errorf("output basename cannot be empty")
+	}
+	var contacts []Contact
 	var err error
-	if *file == "-" {
-		data, err = io.ReadAll(io.LimitReader(os.Stdin, 10<<20))
-	} else if *file != "" {
-		data, err = os.ReadFile(*file)
+	if *file != "" {
+		contacts, err = readContactFile(*file)
 	} else {
-		data = []byte(*email)
+		contacts, err = readContacts([]byte(*email))
 	}
 	if err != nil {
 		return err
 	}
-	emails, err := readEmailList(data)
-	if err != nil {
-		return err
+	if *workers < 1 || *workers > 32 {
+		return fmt.Errorf("workers must be between 1 and 32")
 	}
-	rows := make([]VerificationRow, len(emails))
-	indices := make([]int, len(emails))
-	for i := range indices {
+	if *duration < 0 {
+		return fmt.Errorf("duration cannot be negative")
+	}
+	for _, ext := range []string{".csv", ".json", ".ready.csv"} {
+		if *file != "" && *file != "-" && sameFilePath(*file, *out+ext) {
+			return fmt.Errorf("output would overwrite the input file; choose another --out")
+		}
+	}
+	if *duration > 0 {
+		parent := runContext
+		ctx, cancel := context.WithTimeout(parent, *duration)
+		runContext = ctx
+		defer func() { cancel(); runContext = parent }()
+	}
+	rows := make([]VerificationRow, len(contacts))
+	checked := make([]bool, len(contacts))
+	indices := make([]int, len(contacts))
+	for i, c := range contacts {
 		indices[i] = i
+		rows[i] = VerificationRow{Email: c.Email, VerifyResult: VerifyResult{Status: "unknown", Reason: "Not checked: run stopped before verification."}}
 	}
 	var done atomic.Int32
-	mapPool(indices, 6, func(i int) {
-		rows[i] = VerificationRow{Email: emails[i], VerifyResult: verifyAddress(emails[i], *timeout, *smtp)}
+	mapPool(indices, *workers, func(i int) {
+		rows[i] = VerificationRow{Email: contacts[i].Email, VerifyResult: verifyAddress(contacts[i].Email, *timeout, *smtp)}
+		checked[i] = true
 		n := done.Add(1)
 		if !*asJSON {
-			fmt.Printf("  %s %d/%d  %-40s %s\n", cyan("·"), n, len(emails), terminalText(emails[i]), verifyStatusLabel(rows[i].Status))
+			fmt.Printf("  %s %d/%d  %-40s %s\n", cyan("·"), n, len(contacts), terminalText(contacts[i].Email), verifyStatusLabel(rows[i].Status))
 		}
 	})
-	if isCancelled() {
-		return fmt.Errorf("verification cancelled")
-	}
 	counts := map[string]int{}
-	for _, r := range rows {
-		counts[r.Status]++
+	var records, ready []map[string]string
+	var jsonRecords []map[string]any
+	columnSet := map[string]bool{}
+	columns := []string{"email", "status", "verified", "mx_valid", "smtp", "role", "disposable", "reason", "verification_checked"}
+	for _, column := range columns {
+		columnSet[column] = true
 	}
-	stats := map[string]int{"emails": len(rows)}
+	for i, row := range rows {
+		counts[row.Status]++
+		record := map[string]string{}
+		for k, v := range contacts[i].Fields {
+			record[k] = v
+		}
+		record["email"] = row.Email
+		record["status"] = row.Status
+		record["verification_status"] = row.Status
+		record["reason"] = row.Reason
+		record["verification_reason"] = row.Reason
+		record["smtp"] = row.SMTP
+		record["verified"] = strconv.FormatBool(row.Verified)
+		record["mx_valid"] = strconv.FormatBool(row.MXValid)
+		record["role"] = strconv.FormatBool(row.Role)
+		record["disposable"] = strconv.FormatBool(row.Disposable)
+		record["verification_checked"] = strconv.FormatBool(checked[i])
+		records = append(records, record)
+		if checked[i] && !row.Disposable && !strings.EqualFold(record["unsubscribed"], "true") && !strings.EqualFold(record["suppressed"], "true") && (row.Status == "valid" || row.Status == "domain_valid") {
+			ready = append(ready, record)
+		}
+		jsonRecord := map[string]any{}
+		for k, v := range record {
+			jsonRecord[k] = v
+			columnSet[k] = true
+		}
+		for _, key := range []string{"verified", "mx_valid", "role", "disposable", "verification_checked"} {
+			jsonRecord[key] = record[key] == "true"
+		}
+		jsonRecord["mx_records"] = row.MXRecord
+		jsonRecords = append(jsonRecords, jsonRecord)
+	}
+	var extra []string
+	for k := range columnSet {
+		if !containsString(columns, k) {
+			extra = append(extra, k)
+		}
+	}
+	sort.Strings(extra)
+	columns = append(columns, extra...)
+	stats := map[string]int{"emails": len(rows), "checked": int(done.Load()), "not_checked": len(rows) - int(done.Load()), "ready": len(ready)}
 	for _, status := range []string{"valid", "domain_valid", "catchall", "unknown", "invalid"} {
 		stats[status] = counts[status]
 	}
-	payload := map[string]any{"leads": rows, "stats": stats, "generated_at": time.Now().UTC().Format(time.RFC3339)}
+	payload := map[string]any{"leads": jsonRecords, "stats": stats, "complete": !isCancelled(), "generated_at": time.Now().UTC().Format(time.RFC3339)}
 	b, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err = os.WriteFile(*out+".json", append(b, '\n'), 0600); err != nil {
+	csvBytes, err := contactCSV(records, columns)
+	if err != nil {
 		return err
 	}
-	var sb strings.Builder
-	cw := csv.NewWriter(&sb)
-	_ = cw.Write([]string{"email", "status", "verified", "mx_valid", "smtp", "role", "disposable", "reason"})
-	for _, r := range rows {
-		_ = cw.Write([]string{verificationCSVCell(r.Email), r.Status, fmt.Sprint(r.Verified), fmt.Sprint(r.MXValid), r.SMTP, fmt.Sprint(r.Role), fmt.Sprint(r.Disposable), r.Reason})
-	}
-	cw.Flush()
-	if err = os.WriteFile(*out+".csv", []byte(sb.String()), 0600); err != nil {
+	readyBytes, err := contactCSV(ready, columns)
+	if err != nil {
 		return err
+	}
+	for _, file := range []struct {
+		path string
+		data []byte
+	}{{*out + ".json", append(b, '\n')}, {*out + ".csv", csvBytes}, {*out + ".ready.csv", readyBytes}} {
+		if err := writePrivateFile(file.path, file.data); err != nil {
+			return err
+		}
 	}
 	if *asJSON {
 		fmt.Println(string(b))
 	} else {
-		parts := []string{}
-		for _, status := range []string{"valid", "domain_valid", "catchall", "unknown", "invalid"} {
-			if counts[status] > 0 {
-				parts = append(parts, fmt.Sprintf("%s=%d", status, counts[status]))
-			}
+		if isCancelled() {
+			fmt.Println(yellow("Verification stopped; partial results were saved, including unchecked rows."))
 		}
-		fmt.Printf("\n%s %s\n", bold("Results:"), strings.Join(parts, " · "))
-		fmt.Printf("%s %s.json and %s.csv\n", green("Wrote"), *out, *out)
+		fmt.Printf("\n%s %d checked · %d ready · %d invalid · %d unchecked\n", bold("Results:"), done.Load(), len(ready), counts["invalid"], stats["not_checked"])
+		fmt.Printf("%s %s.json, %s.csv and %s.ready.csv\n", green("Wrote"), *out, *out, *out)
+		fmt.Println(dim("Ready includes mail-routing checks; it does not guarantee mailbox delivery or inbox placement."))
 	}
 	return nil
 }
@@ -232,4 +218,15 @@ func verificationCSVCell(value string) string {
 		return "'" + value
 	}
 	return value
+}
+
+func sameFilePath(a, b string) bool {
+	if aa, errA := os.Stat(a); errA == nil {
+		if bb, errB := os.Stat(b); errB == nil && os.SameFile(aa, bb) {
+			return true
+		}
+	}
+	aa, errA := filepath.Abs(a)
+	bb, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && filepath.Clean(aa) == filepath.Clean(bb)
 }

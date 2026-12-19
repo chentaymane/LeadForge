@@ -15,7 +15,7 @@
   <img src="assets/leadforge-hero.png" alt="LeadForge abstract forge and network illustration" width="100%">
 </p>
 
-LeadForge is an open-source **AI lead discovery and outreach toolkit**, written entirely in Go (standard library only, zero dependencies).
+LeadForge is an open-source **AI lead discovery and outreach toolkit**, written in Go, with [go-mail](https://github.com/wneessen/go-mail) for SMTP delivery and message formatting.
 Give it a niche or a website and it finds real businesses, extracts **personal email addresses** of people (owners, founders, staff — not `info@`/`contact@` mailboxes), and outputs leads in CSV, Excel, JSON and more.
 
 High-concurrency by design: multiple sites are crawled in parallel (goroutines), pages within each site are fetched concurrently, search queries run in parallel, email verification and AI calls use worker pools.
@@ -55,7 +55,7 @@ Or from a clone:
 ./install.sh
 ```
 
-The installer builds LeadForge with Go 1.25+ and installs `leadforge` onto your `PATH`
+The installer builds LeadForge with Go 1.26.10+ (the module selects the patched Go 1.26.12 toolchain) and installs `leadforge` onto your `PATH`
 (`/usr/local/bin` when writable, otherwise `~/.local/bin`), adding the folder to your shell
 profile when needed. Open a new terminal and run `leadforge` from any directory.
 From a source checkout it also refreshes `./leadforge` in the project root from the
@@ -341,3 +341,58 @@ LeadForge keeps a queue of unused candidate websites, varies follow-up searches 
 Each batch saves `<output>.progress.json`. The final exports include `run` metadata and a stop reason: `target_reached`, `time_limit`, `cancelled`, `sources_exhausted`, or `completed`. Ctrl+C cancels active requests and exports partial results. A finite list of supplied URLs can end with `sources_exhausted`; it does not expand to unrelated businesses. Runs without a target or duration retain the single-pass behavior.
 
 A target is a desired result, not a promise that the public web contains that many matching contacts. Blocked engines, unavailable sites, and your filters can leave fewer results at the deadline. Published contacts with inconclusive verification remain labelled unknown; an MX record does not prove a working mailbox. Progress files are local snapshots, not automatic resume files.
+
+## Verify a file, then send a template
+
+Verification accepts TXT, CSV, TSV, semicolon-separated CSV, and LeadForge JSON. Names, company fields and other scalar columns survive verification, so they remain available for personalization. Duplicate addresses are merged. Invalid rows remain in the report.
+
+```bash
+leadforge verify --file contacts.csv --duration 10m --out checked
+# Optional SMTP recipient check; this does not send a message:
+leadforge verify --file contacts.csv --smtp --out checked
+```
+
+Outputs are `checked.json`, `checked.csv`, and `checked.ready.csv`. The ready file contains non-disposable addresses with `valid` or `domain_valid` results. `domain_valid` means mail routing exists; it does not prove the individual mailbox works. Ctrl+C or the time budget saves partial results, with unchecked rows marked `unknown` and `verification_checked=false`. Input files are never intentionally overwritten.
+
+Redistribution notices are included in the binary (`leadforge licenses`) and in `third_party/`.
+
+The sender uses the open-source [go-mail v0.8.2 library](https://github.com/wneessen/go-mail/releases/tag/v0.8.2). It requires your own SMTP account or authorized relay; the library is not a hosted email service. The classic menu includes **Template email sender**, with setup, preview, test-send and send actions.
+
+```bash
+leadforge send setup
+leadforge send init
+```
+
+Setup stores the hostname, port, sender identity and username locally. STARTTLS is required by default; implicit TLS is available for providers using port 465. Certificate verification stays enabled. Set the SMTP password/app password/token in `LEADFORGE_SMTP_PASSWORD`; it is not saved in config or passed as a command-line argument. Provider-specific examples are available in the [go-mail documentation](https://github.com/wneessen/go-mail/wiki/Provider-Examples).
+
+For Bash, enter the password without echoing it or placing it in shell history:
+
+```bash
+read -rs -p 'SMTP password: ' LEADFORGE_SMTP_PASSWORD
+export LEADFORGE_SMTP_PASSWORD
+```
+
+For PowerShell:
+
+```powershell
+$env:LEADFORGE_SMTP_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'SMTP password' -AsSecureString)).Password
+```
+
+Edit `mail-templates/subject.txt`, `message.txt`, and optionally `message.html`. Fields use Go template syntax: `{{.person_name}}`, `{{.first_name}}`, `{{.business_name}}`, `{{.email}}`, `{{.sender_name}}`, and `{{.sender_email}}`. CSV column names are normalized to lowercase with underscores. For an optional field, use `{{or .first_name "there"}}`. HTML values are context-escaped; unknown field names and multiline subject headers fail before sending.
+
+```bash
+# Preview only: no SMTP connection.
+leadforge send --file checked.ready.csv --subject-file mail-templates/subject.txt --template mail-templates/message.txt --html-template mail-templates/message.html --out coloring-books
+
+# Send exactly one test, addressed only to your own test inbox.
+leadforge send --file checked.ready.csv --subject-file mail-templates/subject.txt --template mail-templates/message.txt --test-to you@yourdomain.com --out coloring-books-test --send
+
+# Send the personalized messages using the configured account.
+leadforge send --file checked.ready.csv --subject-file mail-templates/subject.txt --template mail-templates/message.txt --out coloring-books --suppress unsubscribed.txt --limit 50 --delay 2s --send
+```
+
+Omit `--suppress` if you have no suppression file. Suppressed/unsubscribed and known-invalid contacts are always excluded. Unknown, catch-all and unchecked contacts are excluded unless you explicitly pass `--allow-unverified`. Test sends can use an unchecked sample row, but still exclude invalid and suppressed rows. An optional `unsubscribe_url` field adds an HTTPS unsubscribe link/header; you supply the working endpoint. Replies requesting removal must be added to your suppression list manually—LeadForge does not monitor replies or host an unsubscribe service.
+
+Each preview writes `<out>.preview.json` and individual `.eml` files under `<out>.preview/`. Each send writes a private `<out>.sendlog.jsonl`. Reuse the same output basename to skip messages already attempted; the next run processes the next unsent contacts up to the limit. Accepted, pending and uncertain deliveries are never automatically resent. `--retry-failed` retries only failures classified as occurring before message content was transmitted. Sending stops on an error so you can inspect the result. Do not delete a send log or stale lock until you have checked whether the previous send completed.
+
+Delivery results mean **SMTP accepted**, **failed**, or **unknown**. SMTP acceptance is not proof of final delivery or inbox placement. Domain authentication, provider limits and recipient filtering still apply. No tracking pixels or automatic reply handling are added.

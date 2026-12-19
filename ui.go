@@ -253,6 +253,11 @@ func printConfigStatus(cfg Config, ai AIConfig) {
 	} else {
 		fmt.Printf("  %s %s\n", dim("AI provider :"), yellow("not configured"))
 	}
+	if sender, err := resolveSenderConfig(); err == nil && sender.Host != "" {
+		fmt.Printf("  %s %s:%d (%s)\n", dim("SMTP server :"), terminalText(sender.Host), sender.Port, sender.TLS)
+		fmt.Printf("  %s %s\n", dim("SMTP from   :"), terminalText(sender.From))
+		fmt.Printf("  %s %s\n", dim("SMTP secret :"), onOff(os.Getenv("LEADFORGE_SMTP_PASSWORD") != ""))
+	}
 	fmt.Println()
 }
 
@@ -489,6 +494,7 @@ func interactiveMenu() {
 			"Show AI providers & key env vars",
 			"Run diagnostics         " + dim("(configuration, storage, AI connectivity)"),
 			"Verify an existing email list " + dim("(TXT, CSV or JSON; no email is sent)"),
+			"Template email sender   " + dim("(preview, test, and send from a template)"),
 			"Exit",
 		}
 		choice := prompt.selectOption("Main menu", options)
@@ -659,8 +665,10 @@ func runMenuChoice(prompt *Prompter, choice int, ai *AIConfig) {
 		printProviders(resolveAIConfig(defaultOptions()))
 	case 7:
 		withRunContext(runDoctor)
+	case 9:
+		runSenderMenu(prompt)
 	case 8:
-		file := prompt.ask("Email list file (TXT, CSV, or JSON)", "")
+		file := prompt.ask("Email list file (TXT, CSV, TSV or JSON)", "")
 		if file == "" {
 			return
 		}

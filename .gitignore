@@ -20,3 +20,12 @@ verified.json
 
 # Checkpoints from target/time-budget runs
 *.progress.json
+
+# Local mail campaigns, templates and verification outputs
+*.preview/
+*.preview.json
+*.sendlog.jsonl
+*.sendlog.jsonl.lock
+*.ready.csv
+mail-templates/
+verified.*
