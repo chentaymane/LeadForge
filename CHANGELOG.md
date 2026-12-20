@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.0.0
+
+- Replace the interactive terminal menu with a dark, responsive local browser workspace.
+- Add discovery, verification, template email, diagnostics, and account settings screens with live run output and downloadable results.
+- Pass workspace exports directly into verification and sending. Review personalized messages in the browser before SMTP submission.
+
 ## 6.4.0
 
 - Add a template email sender using go-mail v0.8.2, with required TLS, SMTP account setup, text/HTML personalization, EML previews, test-address isolation, suppression lists and a persistent delivery log.

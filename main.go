@@ -23,7 +23,7 @@ var regexpHostOnly = regexp.MustCompile(`(?i)^[a-z0-9-]+(\.[a-z0-9-]+)+(/\S*)?$`
 func helpText() string {
 	return bold(appName) + " v" + version + " — open-source AI lead discovery and outreach toolkit\n\n" +
 		bold("USAGE") + `
-  leadforge                              Open the interactive menu (default)
+  leadforge                              Open the browser workspace (default)
   leadforge --niche "bookstores in Paris"       Find businesses in a niche, scrape personal emails
   leadforge --buyers --niche "coloring books" --location "Paris"
                                                    Find businesses that could BUY/RESELL your product
@@ -34,7 +34,7 @@ func helpText() string {
   leadforge config                       Show current configuration
   leadforge licenses                     Show embedded third-party notices
   leadforge doctor                       Check local configuration and AI connectivity
-  leadforge menu                         Open the interactive menu
+  leadforge web --no-open                 Start the local browser workspace
   leadforge send setup                   Configure an SMTP sender account
   leadforge send init                    Create editable email templates
   leadforge send --help                  Preview and send personalized messages
@@ -796,17 +796,19 @@ func main() {
 				os.Exit(1)
 			}
 			return
-		case "menu", "interactive", "ui", "workspace", "ws", "tui":
-			interactiveMenu()
+		case "web", "menu", "interactive", "ui", "workspace", "ws", "tui":
+			if err := runBrowser(args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 			return
 		}
 	}
 	if len(args) == 0 {
-		if isTerminal(os.Stdin) && isTerminal(os.Stdout) {
-			interactiveMenu()
-			return
+		if err := runBrowser(nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
-		fmt.Println(helpText())
 		return
 	}
 	o := parseArgs(args)
@@ -823,7 +825,10 @@ func main() {
 		os.Exit(1)
 	}
 	if o.Menu {
-		interactiveMenu()
+		if err := runBrowser(nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	runOptions(o)

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="workspace-token" content="__WORKSPACE_TOKEN__"><title>LeadForge Workspace</title><link rel="stylesheet" href="/assets/style.css"><script src="/assets/app.js" defer></script></head>
+<body>
+<div class="shell">
+<aside class="sidebar">
+  <a class="brand" href="#discovery"><span class="mark">LF</span><span>LeadForge<small>WORKSPACE</small></span></a>
+  <div class="nav-label">TOOLS</div>
+  <nav aria-label="Workspace tools">
+    <a href="#discovery" data-page="discovery"><span>⌕</span> Discovery</a>
+    <a href="#verification" data-page="verification"><span>✓</span> Verification</a>
+    <a href="#sender" data-page="sender"><span>↗</span> Email sender</a>
+    <a href="#activity" data-page="activity"><span>≋</span> Activity</a>
+  </nav>
+  <div class="nav-label">WORKSPACE</div>
+  <nav aria-label="Workspace settings"><a href="#settings" data-page="settings"><span>⚙</span> Settings</a></nav>
+  <div class="local"><span class="dot"></span><div>Local workspace<small id="version">LeadForge</small></div></div>
+</aside>
+<main>
+  <header class="top"><span id="breadcrumb">Workspace / Discovery</span><a href="#activity" class="status" id="connection"><i class="dot"></i> Local session</a></header>
+  <div class="content">
+    <section data-view="discovery">
+      <div class="hero"><div class="eyebrow">LEAD DISCOVERY</div><h1>Find your next customers.</h1><p>Search a niche, find buyers for a product, or start with websites you already know.</p></div>
+      <form id="discover" class="panel task" data-kind="Discovery">
+        <div class="panel-title"><div><h2>New search</h2><p>Set your target and how long LeadForge should search.</p></div></div>
+        <div class="grid">
+          <label>Search type<select name="mode"><option value="niche">Businesses by niche</option><option value="buyers">Buyers for a product</option><option value="direct">Websites or people</option></select></label>
+          <label>AI assistance<select name="ai"><option value="off">Standard search</option><option value="assist">AI-assisted search</option><option value="agent">AI agent</option></select></label>
+          <label>Niche or product<input name="niche" placeholder="e.g. coloring books"></label><label>Location <small>optional</small><input name="location" placeholder="e.g. United Kingdom"></label>
+          <label>Email target<input type="number" name="target" value="50" min="1"></label><label>Time budget<input name="duration" value="30m" placeholder="30m"></label>
+        </div>
+        <details><summary>Websites, people, and advanced options</summary><div class="grid advanced">
+          <label class="wide">Website URLs<textarea rows="2" name="sites" placeholder="One website per line"></textarea></label>
+          <label>Names<input name="names" placeholder="Comma-separated names"></label><label>Business domain<input name="domain" placeholder="example.org"></label>
+          <label>Pages per website<input name="pages" type="number" min="1" max="72" value="14"></label><label>AI planning steps<input name="steps" type="number" min="1" max="40" value="14"></label>
+          <label class="wide">Outreach brief for AI drafts<input name="pitch" placeholder="What are you offering?"></label>
+          <label class="check"><input type="checkbox" name="respect-robots" checked> Respect robots.txt</label><label class="check"><input type="checkbox" name="no-smtp" checked> DNS-only verification</label>
+        </div></details>
+        <div class="checks"><label class="check"><input type="checkbox" name="include-role" checked> Include business inboxes</label><label class="check"><input type="checkbox" name="verify"> Verify discovered emails</label></div>
+        <footer><button type="submit">Start discovery <span>↗</span></button><span class="hint">Results save as the search runs.</span></footer>
+      </form>
+    </section>
+    <section data-view="verification" hidden>
+      <div class="hero"><div class="eyebrow">LIST VERIFICATION</div><h1>Check your contact list.</h1><p>Keep names and company fields while checking email syntax and mail routing.</p></div>
+      <form class="panel task" data-kind="Verification"><div class="panel-title"><div><h2>Verify a file</h2><p>Download the full report and a ready-to-use contact list.</p></div></div>
+        <div class="grid"><label class="wide">Use a workspace export<select name="source"><option value="">Upload a file</option></select></label><label class="upload wide">Contact list <small>TXT, CSV, TSV or JSON · up to 10 MiB</small><input type="file" name="contacts"></label><label>Time budget<input name="duration" value="10m"></label><label class="check"><input type="checkbox" name="smtp"> Check SMTP recipient acceptance</label></div>
+        <footer><button type="submit">Verify contacts <span>↗</span></button><span class="hint">SMTP verification checks recipient acceptance without sending a message.</span></footer>
+      </form>
+    </section>
+    <section data-view="sender" hidden>
+      <div class="hero"><div class="eyebrow">EMAIL SENDER</div><h1>Write once. Personalize each email.</h1><p>Preview every message, send a test to your inbox, or deliver an approved batch.</p></div>
+      <form class="panel task" data-kind="Preview"><div class="panel-title"><div><h2>Compose a campaign</h2><p>Use a verified contact list and your <a href="#settings">SMTP settings</a>.</p></div><button type="button" class="secondary" id="sample">Load example</button></div>
+        <div class="grid">
+          <label class="wide">Use a workspace export<select name="source"><option value="">Upload a file</option></select></label><label>Contact list<input type="file" name="contacts"></label><label>Suppression list <small>optional</small><input type="file" name="suppression"></label>
+          <label>From address <small>uses SMTP settings by default</small><input name="from" placeholder="Publisher &lt;you@example.org&gt;"></label><label>Test inbox <small>optional</small><input name="test_to" type="email" placeholder="you@example.org"></label>
+          <label class="wide">Subject<input name="subject" required placeholder="Coloring books for {{.business_name}}"></label>
+          <label class="wide">Plain text template<textarea name="body" rows="6" required placeholder="Hi {{.first_name}},"></textarea></label>
+          <label class="wide">HTML template <small>optional</small><textarea name="html" rows="3"></textarea></label>
+          <label>Message limit<input type="number" name="limit" min="1" max="10000" value="50"></label><label class="check"><input type="checkbox" name="allow_unverified"> Include unverified recipients</label>
+        </div>
+        <footer><button type="submit">Preview messages <span>↗</span></button><span class="hint">Review the rendered messages before sending.</span></footer>
+      </form>
+    </section>
+    <section data-view="activity" hidden>
+      <div class="hero"><div class="eyebrow">ACTIVITY</div><h1>Runs and results.</h1><p>Monitor searches, inspect email previews, and download your reports.</p></div>
+      <div class="activity"><div class="panel run-list"><h2>Session runs</h2><div id="runs"></div></div><div class="panel run-detail"><div id="run-detail"><p>Start a tool to see its activity here.</p></div></div></div>
+    </section>
+    <section data-view="settings" hidden>
+      <div class="hero"><div class="eyebrow">PREFERENCES</div><h1>Workspace settings.</h1><p>Connect an AI provider or SMTP account and check your local setup.</p></div>
+      <form class="panel settings" data-settings="ai"><div class="panel-title"><div><h2>AI provider</h2><p id="ai-status">Loading provider settings…</p></div></div><div class="grid">
+        <label>Provider<select name="provider" required></select></label><label>Model<input name="model" placeholder="Provider default"></label>
+        <label>Base URL<input name="baseUrl" type="url" placeholder="Provider default"></label><label>API key<input name="apiKey" type="password" autocomplete="new-password" placeholder="Leave blank to keep the saved key"></label>
+      </div><footer><button>Save AI settings</button></footer></form>
+      <form class="panel settings" data-settings="sender"><div class="panel-title"><div><h2>SMTP account</h2><p id="smtp-status">Loading sender settings…</p></div></div><div class="grid">
+        <label>SMTP hostname<input name="host" required placeholder="smtp.example.org"></label><label>SMTP port<input name="port" type="number" min="1" max="65535" required></label>
+        <label>Encryption<select name="tls"><option value="starttls">STARTTLS</option><option value="implicit">Implicit TLS</option></select></label><label>Username<input name="username" autocomplete="username"></label>
+        <label>From address<input name="from" required placeholder="Publisher &lt;you@example.org&gt;"></label><label>Reply-to address<input name="reply_to"></label>
+        <label class="wide">SMTP password <small>kept for this server session</small><input type="password" name="password" autocomplete="new-password"></label>
+      </div><footer><button>Save SMTP settings</button></footer></form>
+      <form class="panel task diagnostic" data-kind="Diagnostics"><div><h2>Diagnostics</h2><p>Check local storage and test the configured AI connection.</p></div><button class="secondary">Run diagnostics</button></form>
+    </section>
+  </div>
+</main></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="confirm"><form method="dialog"><h2>Send these messages?</h2><p id="confirm-copy"></p><footer><button value="cancel" class="secondary" autofocus>Cancel</button><button value="send">Send messages</button></footer></form></dialog>
+</body></html>

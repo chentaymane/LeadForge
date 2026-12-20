@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	version    = "6.4.0"
+	version    = "7.0.0"
 	appName    = "LeadForge"
 	appCommand = "leadforge"
 )

@@ -235,6 +235,10 @@ type deliveryResult struct {
 type mailDelivery func(context.Context, *gomail.Msg) deliveryResult
 
 func newSMTPDelivery(cfg SenderConfig, timeout time.Duration, tlsConfig *tls.Config) (mailDelivery, error) {
+	return smtpDeliveryWithPassword(cfg, timeout, tlsConfig, os.Getenv("LEADFORGE_SMTP_PASSWORD"))
+}
+
+func smtpDeliveryWithPassword(cfg SenderConfig, timeout time.Duration, tlsConfig *tls.Config, password string) (mailDelivery, error) {
 	// Always validate the certificate and require encryption. The optional TLS
 	// config is for callers supplying a trusted CA pool, not a CLI bypass.
 	if tlsConfig == nil {
@@ -247,7 +251,6 @@ func newSMTPDelivery(cfg SenderConfig, timeout time.Duration, tlsConfig *tls.Con
 	if cfg.TLS == "implicit" {
 		opts = append(opts, gomail.WithSSL())
 	}
-	password := os.Getenv("LEADFORGE_SMTP_PASSWORD")
 	if cfg.Username != "" {
 		opts = append(opts, gomail.WithSMTPAuth(gomail.SMTPAuthAutoDiscover), gomail.WithUsername(cfg.Username), gomail.WithPassword(password))
 	}

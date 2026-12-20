@@ -109,7 +109,7 @@ The primary command is `leadforge`. The legacy `mail-scraper` command and config
 ## Quick start
 
 ```bash
-leadforge                              # interactive menu (default)
+leadforge                              # opens the browser workspace
 leadforge setup                        # add/change AI key (optional but recommended)
 leadforge providers                    # list all providers & key env vars
 leadforge config                       # show saved configuration
@@ -230,7 +230,7 @@ leadforge --agent --url https://bookshop.com --pitch "I publish adult coloring b
 - `verification_status` / `verification_reason` explain `valid`, `domain_valid`, `catchall`, `unknown`, or `invalid`. Temporary failures and policy blocks stay inconclusive.
 - Null MX rejects mail; A/AAAA routing is supported when MX is absent. Repeated domain lookups are cached. Disposable and role addresses are flagged separately.
 
-Verify your existing lists from the classic menu (option 9), or directly:
+Verify your existing lists in the browser workspace under **Verification**, or directly:
 
 ```sh
 leadforge verify --file leads.csv --out checked
@@ -295,23 +295,17 @@ leadforge --url bookstore.com --fields business_name,email,phone,website --forma
 leadforge --niche "yoga studios Lyon" --preset emails --format csv,txt
 ```
 
-## Interactive CLI
+## Browser workspace
 
-Run `leadforge`, `leadforge menu`, `leadforge ui`:
+Run `leadforge` to start the local server and open your default browser. Use `leadforge web --no-open` to print the URL. The server listens on loopback and chooses an available port. Use `--port 8080` for a fixed port.
 
-The banner is `LeadForge` with a live moving gradient in terminals (truecolor with 256-color
-fallback; set `NO_COLOR=1`, `CI=1`, or `LEADFORGE_NO_ANIMATION=1` to disable animation).
+- **Discovery** covers niche searches, buyer searches, explicit websites, named contacts, and AI agent runs.
+- **Verification** accepts contact files or a discovery export and produces a report and a ready list.
+- **Email sender** accepts typed text and HTML templates, supports suppression lists and test inboxes, and previews each message before sending.
+- **Activity** shows progress, supports cancellation, and offers report downloads.
+- **Settings** configures AI and SMTP and runs diagnostics. Browser SMTP passwords last for the current server session.
 
-1. Find leads by niche
-2. Find buyers for a product (e.g. coloring books → bookstores, gift shops...)
-3. Scrape website(s)
-4. AI AGENT deep search (AI hunts personal emails step-by-step)
-5. Setup AI provider
-6. Show configuration
-7. Show AI providers & key env vars
-8. Run diagnostics
-9. Verify an existing email list
-10. Exit
+Activity lists runs from the current server session. Files are kept under the LeadForge configuration directory in `workspace/run-*`. Delivery history persists across restarts. Press Ctrl+C in the launch terminal to stop the server. Existing command-line flags and subcommands remain available for scripts.
 
 ## Development
 
@@ -334,7 +328,7 @@ when no explicit config directory is set.
 leadforge --buyers --niche "coloring books" --location "United Kingdom" --target 50 --duration 30m --include-role --verify --no-smtp
 ```
 
-The classic menu asks for an email target and time budget for niche/buyer searches. Buyer mode offers published business inboxes (shop, purchasing, contact), which can be more useful than restricting a run to named employees.
+The Discovery panel asks for an email target and time budget for niche/buyer searches. Buyer mode offers published business inboxes (shop, purchasing, contact), which can be more useful than restricting a run to named employees.
 
 LeadForge keeps a queue of unused candidate websites, varies follow-up searches within the requested niche and location, and excludes recently visited domains. Empty rounds back off and retry until the deadline. It reports progress during long searches and checks the goal after each batch; a final batch can produce more than the requested number.
 
@@ -356,7 +350,7 @@ Outputs are `checked.json`, `checked.csv`, and `checked.ready.csv`. The ready fi
 
 Redistribution notices are included in the binary (`leadforge licenses`) and in `third_party/`.
 
-The sender uses the open-source [go-mail v0.8.2 library](https://github.com/wneessen/go-mail/releases/tag/v0.8.2). It requires your own SMTP account or authorized relay; the library is not a hosted email service. The classic menu includes **Template email sender**, with setup, preview, test-send and send actions.
+The sender uses the open-source [go-mail v0.8.2 library](https://github.com/wneessen/go-mail/releases/tag/v0.8.2). It requires your own SMTP account or authorized relay; the library is not a hosted email service. The browser workspace includes **Email sender**, with template previews, test sends, and delivery. Configure SMTP under **Settings**.
 
 ```bash
 leadforge send setup

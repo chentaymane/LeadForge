@@ -28,6 +28,7 @@ type sendOptions struct {
 	Timeout         time.Duration
 	AllowUnverified bool
 	RetryFailed     bool
+	HistoryPath     string
 	Send            bool
 }
 
@@ -129,7 +130,7 @@ func prepareSendPlan(o sendOptions, cfg SenderConfig) (sendPlan, error) {
 			return plan, fmt.Errorf("the test address is on the suppression list")
 		}
 	}
-	history, err := readSendHistory(o.Out + ".sendlog.jsonl")
+	history, err := readSendHistory(firstNonEmpty(o.HistoryPath, o.Out+".sendlog.jsonl"))
 	if err != nil {
 		return plan, err
 	}
@@ -266,7 +267,7 @@ func runSendCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	history, err := readSendHistory(o.Out + ".sendlog.jsonl")
+	history, err := readSendHistory(firstNonEmpty(o.HistoryPath, o.Out+".sendlog.jsonl"))
 	if err != nil {
 		return err
 	}
