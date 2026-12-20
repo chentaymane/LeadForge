@@ -8,6 +8,7 @@
   <div class="nav-label">TOOLS</div>
   <nav aria-label="Workspace tools">
     <a href="#discovery" data-page="discovery"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M20 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M17 16l5 6"/></svg> Discovery</a>
+    <a href="#results" data-page="results"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M4 3h16v18H4zM4 9h16M4 15h16M10 9v12"/></svg> Results</a>
     <a href="#verification" data-page="verification"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M12 2l9 4v6q-1 7-9 10-8-3-9-10V6zM8 12l3 3 5-6"/></svg> Verification</a>
     <a href="#sender" data-page="sender"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M2 10L22 2l-8 20-3-9zM11 13L22 2"/></svg> Email sender</a>
     <a href="#activity" data-page="activity"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg> Activity</a>
@@ -21,11 +22,12 @@
     <section data-view="discovery">
       <div class="hero radar"><h1>Lead discovery</h1><p>Find business emails by niche, product or website.</p></div>
       <form id="discover" class="panel task" data-kind="Discovery">
-        <div class="panel-title"><h2>New search</h2><button type="reset" class="reset">Reset</button></div>
+        <div class="panel-title"><h2>New search</h2><label class="check" id="multi-toggle"><input type="checkbox" name="multiple">Multi-search</label><button type="reset" class="reset">Reset</button></div>
         <div class="modes" role="radiogroup" aria-label="Search type"><label><input type="radio" name="mode" value="niche" checked><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M3 21V5h11v16M14 10h7v11M1 21h22M7 9h3M7 13h3M7 17h3"/></svg>By niche</label><label><input type="radio" name="mode" value="buyers"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M4 7h16l2 14H2zM8 9V6a4 4 0 0 1 8 0v3"/></svg>Find buyers</label><label><input type="radio" name="mode" value="direct"><svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20"/></svg>Websites & people</label></div>
         <div class="grid">
-          <label><span id="query-label">Business niche</span><input name="niche" required placeholder="e.g. independent bookstores"></label>
+          <label><span id="query-label">Business niche</span><textarea name="niche" rows="1" required placeholder="e.g. independent bookstores"></textarea></label>
           <label><span>Location <small>optional</small></span><input name="location" placeholder="City, region or country"></label>
+          <p class="hint wide" id="batch-help" hidden>Up to 50 searches, one per line. Each uses the same location, target and time budget. Two run at once. Repeated queries are skipped.</p>
           <div class="grid wide" id="direct" hidden></div>
           <div class="grid wide limits">
           <label>Email target<input type="number" name="target" value="50" min="1" required></label>
@@ -45,8 +47,17 @@
           <label class="check"><input type="checkbox" name="respect-robots" checked> Respect robots.txt</label><label class="check"><input type="checkbox" name="no-smtp" checked> DNS-only verification</label>
         </div></details>
         <div class="checks"><label class="check"><input type="checkbox" name="include-role" checked> Include business inboxes</label><label class="check"><input type="checkbox" name="verify"> Verify discovered emails</label></div>
-        <footer><button type="submit">Start discovery <svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button><span class="hint">Progress saves automatically.</span></footer>
+        <footer><button type="submit"><span id="start-label">Start discovery</span> <svg aria-hidden="true" viewBox="0 0 24 24" class="icon"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button><span class="hint">All searches save to <a href="#results">Results</a>.</span></footer>
       </form>
+    </section>
+    <section data-view="results" hidden>
+      <div class="hero"><h1>Results</h1><p>One contact per email across saved searches, including partial results.</p></div>
+      <div class="panel">
+        <div class="panel-title"><h2>Contact list</h2><select id="scope" aria-label="Search group"><option value="">All saved searches</option></select><button id="reload" class="secondary">Refresh</button></div>
+        <div class="metrics" id="metrics" hidden></div>
+        <p id="list-state" role="status">Loading contacts…</p>
+        <div id="combined"></div>
+      </div>
     </section>
     <section data-view="verification" hidden>
       <div class="hero"><div class="eyebrow">LIST VERIFICATION</div><h1>Check your contact list.</h1><p>Keep names and company fields while checking email syntax and mail routing.</p></div>
@@ -70,7 +81,7 @@
       </form>
     </section>
     <section data-view="activity" hidden>
-      <div class="hero"><div class="eyebrow">ACTIVITY</div><h1>Runs and results.</h1><p>Monitor searches, inspect email previews, and download your reports.</p></div>
+      <div class="hero"><div class="eyebrow">ACTIVITY</div><h1>Runs and results.</h1><p>Follow each run here or <a href="#results">view all results</a>.</p></div>
       <div class="activity"><div class="panel run-list"><h2>Session runs</h2><div id="runs"></div></div><div class="panel run-detail"><div id="run-detail"><p>Run a search or verify a list to view results here.</p><footer><a href="#discovery">Start a search →</a></footer></div></div></div>
     </section>
     <section data-view="settings" hidden>

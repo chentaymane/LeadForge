@@ -371,7 +371,7 @@ func TestInvalidBudgetCannotLaunchJob(t *testing.T) {
 	ws := newBrowserWorkspace(t.TempDir(), "localhost")
 	r := httptest.NewRequest("POST", "/", nil)
 	r.Form = map[string][]string{"duration": {"not-a-time"}, "niche": {"books"}}
-	if _, err := ws.prepareJob(&browserJob{Kind: "Discovery"}, r); err == nil {
+	if _, err := ws.startDiscovery(r); err == nil {
 		t.Fatal("invalid duration accepted")
 	}
 }

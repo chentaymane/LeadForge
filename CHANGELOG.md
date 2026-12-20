@@ -1,5 +1,11 @@
 # Changelog
 
+## 8.1.0
+
+- Queue multiple searches, skip repeated queries, and cancel queued runs individually.
+- Combine saved discovery reports across sessions, review duplicate emails and source searches, and verify filtered contacts.
+- Export filtered results across pages as CSV, JSON, or TXT.
+
 ## 8.0.0
 
 - Make the browser the only workspace. Launch with `leadforge` and use Settings for AI and SMTP configuration.

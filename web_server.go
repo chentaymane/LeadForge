@@ -29,6 +29,8 @@ import (
 var browserAssets embed.FS
 
 type browserJob struct {
+	Batch   string
+	pending *workspaceTask
 	Title   string
 	Started time.Time
 	ID      string
@@ -129,6 +131,7 @@ func (s *browserWorkspace) handler() http.Handler {
 		_, _ = w.Write(bytes.ReplaceAll(page, []byte("__WORKSPACE_TOKEN__"), []byte(s.token)))
 	})
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", files))
+	mux.HandleFunc("GET /api/results", s.results)
 	mux.HandleFunc("GET /api/jobs", s.listJobs)
 	mux.HandleFunc("POST /api/jobs", s.startJob)
 	mux.HandleFunc("GET /api/jobs/{id}/files/{name}", s.download)
@@ -173,10 +176,10 @@ func (s *browserWorkspace) listJobs(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	type item struct {
-		ID, Kind, Status, Log, Title string
-		Started                      time.Time
-		Files                        []string
-		Checkpoint                   string
+		ID, Kind, Status, Log, Title, Batch string
+		Started                             time.Time
+		Files                               []string
+		Checkpoint                          string
 	}
 	result := make([]item, 0, len(s.jobs))
 	for _, j := range s.jobs {
@@ -190,7 +193,7 @@ func (s *browserWorkspace) listJobs(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		result = append(result, item{j.ID, j.Kind, j.Status, j.Log, j.Title, j.Started, files, checkpoint})
+		result = append(result, item{j.ID, j.Kind, j.Status, j.Log, j.Title, j.Batch, j.Started, files, checkpoint})
 	}
 	webJSON(w, result)
 }
@@ -225,6 +228,15 @@ func (s *browserWorkspace) startJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
+	if kind == "Discovery" {
+		jobs, err := s.startDiscovery(r)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		webJSON(w, map[string]any{"id": jobs[0].ID, "count": len(jobs)})
+		return
+	}
 	dir, err := os.MkdirTemp(s.root, "run-")
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -232,8 +244,6 @@ func (s *browserWorkspace) startJob(w http.ResponseWriter, r *http.Request) {
 	}
 	j := &browserJob{ID: filepath.Base(dir), Kind: kind, Started: time.Now(), dir: dir, Status: "Running"}
 	switch kind {
-	case "Discovery":
-		j.Title = firstNonEmpty(r.FormValue("niche"), r.FormValue("domain"), r.FormValue("sites"), r.FormValue("names"))
 	case "Verification":
 		j.Title = r.FormValue("source")
 		if j.Title == "" && len(r.MultipartForm.File["contacts"]) > 0 {
@@ -379,12 +389,6 @@ func (s *browserWorkspace) prepareJob(j *browserJob, r *http.Request) (*workspac
 	value := r.FormValue
 	contacts := filepath.Join(j.dir, "contacts.input")
 	switch j.Kind {
-	case "Discovery":
-		o, err := discoveryOptions(r, j.dir)
-		if err != nil {
-			return nil, err
-		}
-		return &workspaceTask{Discovery: o}, nil
 	case "Verification":
 		if err := s.contactInput(r, contacts); err != nil {
 			return nil, err
@@ -499,6 +503,7 @@ func (s *browserWorkspace) finishJob(j *browserJob, ctx context.Context, err err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j.cancel = nil
+	defer s.scheduleSearches()
 	switch {
 	case ctx.Err() != nil:
 		j.Status = "Stopped"
@@ -514,6 +519,13 @@ func (s *browserWorkspace) stopJob(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j := s.findJob(r.PathValue("id"))
+	if j != nil && j.pending != nil {
+		j.pending = nil
+		j.Status = "Stopped"
+		j.Log = "Cancelled before starting."
+		webJSON(w, map[string]bool{"ok": true})
+		return
+	}
 	if j == nil || j.cancel == nil {
 		http.Error(w, "No active run", 409)
 		return

@@ -33,6 +33,22 @@ Launch **leadforge** from the installed executable or run `leadforge`. Keep the 
 
 The target counts unique matching addresses. A deadline or exhausted sources can leave you with fewer results. **By niche** searches for a type of business directly. **Websites & people** accepts known sites, names, or a business domain.
 
+## Combine searches and check duplicates
+
+Select **Multi-search** in **By niche** or **Find buyers** and enter one query per line. You can also paste several lines directly. For example, try these business categories together.
+
+```text
+Independent bookstores
+Toy shops
+Museum gift shops
+```
+
+Each submission accepts up to 50 distinct queries. Repeated lines are skipped automatically. Each query uses the same location and its own target and time budget. Two searches run at once. Use **Activity** to stop an active search or cancel one in the queue.
+
+**Results** combines the discovery reports in your workspace, including partial results and reports from previous sessions. You can choose one batch instead. Matching ignores capitalization and surrounding spaces in email addresses. **Duplicates merged** counts extra rows. Select **Duplicates only** and expand **Found in** to see where an address appeared. Original reports stay intact.
+
+Search or filter the table, then export all matching contacts across pages as CSV, JSON, or an email-only TXT file. **Verify matches** copies that selection to Verification for review. Uploaded verification files and sender previews stay separate from the discovery list.
+
 ## Verify and send
 
 | Tool | What to do |

@@ -93,3 +93,38 @@ a[href="#settings"]:not([data-page]) { color:var(--accent) }
  .hero { padding-block:18px; margin-bottom:14px }
  .panel { padding-block:18px }
 }
+
+#multi-toggle { margin-left:auto; min-height:26px }
+#start-label { margin:0 }
+#discover textarea[name=niche][rows="1"] { resize:none }
+#scope { width:min(48%,340px); margin-left:auto }
+.metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-block:20px }
+.metrics div { padding:14px 16px; border:1px solid var(--line); background:var(--input); border-radius:10px }
+.metrics strong { font-size:25px; letter-spacing:-.04em }
+.metrics div:nth-child(2) strong,.merged summary,#list-state a { color:var(--accent) }
+.metrics p { font-size:13px }
+.result-tools .check input { flex:none }
+.exports select { flex:0 0 92px }
+.exports button:last-child:not(.secondary) { margin-left:auto }
+.merged th:first-child { width:32% }
+.merged details { margin:0; padding:0; border:none }
+.merged details p { padding-top:6px }
+@media(max-width:760px) {
+ .sidebar nav { grid-template-columns:repeat(6,1fr) }
+}
+@media(max-width:520px) {
+ .sidebar nav { grid-template-columns:repeat(3,1fr) }
+ .sidebar nav a,.sidebar nav a:last-child { font-size:11px; flex-direction:row; padding:8px 0 }
+ .sidebar nav .icon { width:15px }
+ .metrics { gap:5px }
+ .metrics div { padding:9px }
+ .metrics p { font-size:11px }
+ .metrics strong { font-size:20px }
+ #scope { order:3; width:100% }
+ .exports button:last-child:not(.secondary) { margin:0; width:100% }
+ .merged thead { display:none }
+ .merged tr { display:grid; grid-template-columns:1fr auto; padding:12px 0; border-bottom:1px solid var(--line) }
+ .merged td { border:0; padding:2px 0 }
+ .merged td:first-child,.merged td:last-child { grid-column:1/-1; font-weight:600 }
+ .merged td:last-child { color:var(--muted) }
+}
