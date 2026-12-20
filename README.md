@@ -302,7 +302,8 @@ Run `leadforge` to start the local server and open your default browser. Use `le
 - **Discovery** covers niche searches, buyer searches, explicit websites, named contacts, and AI agent runs.
 - **Verification** accepts contact files or a discovery export and produces a report and a ready list.
 - **Email sender** accepts typed text and HTML templates, supports suppression lists and test inboxes, and previews each message before sending.
-- **Activity** shows progress, supports cancellation, and offers report downloads.
+- **Activity** shows named runs, target progress, stop reasons, and report downloads. Search all results by email, name, or company, filter by status, and browse 25 contacts at a time.
+- **Verify full list** opens the entire discovery export in Verification. **Open ready list in sender** loads the ready CSV for preview. Table filters only change what you see. Sending still requires confirmation.
 - **Settings** configures AI and SMTP and runs diagnostics. Browser SMTP passwords last for the current server session.
 
 Activity lists runs from the current server session. Files are kept under the LeadForge configuration directory in `workspace/run-*`. Delivery history persists across restarts. Press Ctrl+C in the launch terminal to stop the server. Existing command-line flags and subcommands remain available for scripts.

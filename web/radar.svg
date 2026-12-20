@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="180" viewBox="0 0 420 180">
+ <defs>
+  <linearGradient id="beam" x2="0.3" y2="1"><stop stop-color="#baff63" stop-opacity="0"/><stop offset="1" stop-color="#baff63" stop-opacity=".42"/></linearGradient>
+  <radialGradient id="light"><stop stop-color="#baff63" stop-opacity=".7"/><stop offset="1" stop-color="#baff63" stop-opacity="0"/></radialGradient>
+  <g id="dot"><circle r="14" fill="url(#light)"/><circle r="3.5" fill="#d4ff92"/></g>
+ </defs>
+ <g transform="translate(252 98)">
+  <g fill="none" stroke="#c3ff89" stroke-opacity=".23">
+   <circle r="29"/><circle r="59"/><circle r="89"/><circle r="119"/><circle r="149" opacity=".6"/><circle r="179" opacity=".3"/>
+   <circle r="127" stroke-dasharray="1 6" stroke-width="4"/>
+   <path d="M-180 0H180M0-100V100M-100-100L100 100M-100 100L100-100" opacity=".55"/>
+  </g>
+  <path d="M0 0V-119A119 119 0 0 1 111-43Z" fill="url(#beam)"/>
+  <path d="M0 0L111-43" stroke="#c3ff89"/>
+  <use href="#dot"/><use href="#dot" x="-68" y="-57"/><use href="#dot" x="45" y="-38"/><use href="#dot" x="-110" y="45"/><use href="#dot" x="77" y="45"/><use href="#dot" x="-28" y="10"/>
+ </g>
+</svg>

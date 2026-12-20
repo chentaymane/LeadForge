@@ -29,14 +29,16 @@ import (
 var browserAssets embed.FS
 
 type browserJob struct {
-	ID     string
-	Kind   string
-	dir    string
-	Status string
-	Log    string
-	cancel context.CancelFunc
-	plan   sendPlan
-	sender SenderConfig
+	Title   string
+	Started time.Time
+	ID      string
+	Kind    string
+	dir     string
+	Status  string
+	Log     string
+	cancel  context.CancelFunc
+	plan    sendPlan
+	sender  SenderConfig
 }
 
 type browserWorkspace struct {
@@ -171,18 +173,24 @@ func (s *browserWorkspace) listJobs(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	type item struct {
-		ID, Kind, Status, Log string
-		Files                 []string
+		ID, Kind, Status, Log, Title string
+		Started                      time.Time
+		Files                        []string
+		Checkpoint                   string
 	}
 	result := make([]item, 0, len(s.jobs))
 	for _, j := range s.jobs {
 		files := []string{}
+		var checkpoint string
 		for _, name := range browserExports {
 			if info, err := os.Stat(filepath.Join(j.dir, name)); err == nil && info.Mode().IsRegular() {
 				files = append(files, name)
+				if name == "leads.progress.json" {
+					checkpoint = info.ModTime().UTC().Format(time.RFC3339Nano)
+				}
 			}
 		}
-		result = append(result, item{j.ID, j.Kind, j.Status, j.Log, files})
+		result = append(result, item{j.ID, j.Kind, j.Status, j.Log, j.Title, j.Started, files, checkpoint})
 	}
 	webJSON(w, result)
 }
@@ -222,7 +230,20 @@ func (s *browserWorkspace) startJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	j := &browserJob{ID: filepath.Base(dir), Kind: kind, dir: dir, Status: "Running"}
+	j := &browserJob{ID: filepath.Base(dir), Kind: kind, Started: time.Now(), dir: dir, Status: "Running"}
+	switch kind {
+	case "Discovery":
+		j.Title = firstNonEmpty(r.FormValue("niche"), r.FormValue("domain"), r.FormValue("sites"), r.FormValue("names"))
+	case "Verification":
+		j.Title = r.FormValue("source")
+		if j.Title == "" && len(r.MultipartForm.File["contacts"]) > 0 {
+			j.Title = r.MultipartForm.File["contacts"][0].Filename
+		}
+	case "Preview":
+		j.Title = r.FormValue("subject")
+	}
+	title := []rune(strings.TrimSpace(j.Title))
+	j.Title = string(title[:min(80, len(title))])
 	args, err := s.prepareJob(j, r)
 	if err != nil {
 		_ = os.RemoveAll(dir)
