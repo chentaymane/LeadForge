@@ -203,18 +203,33 @@ func TestExplicitURLsPreservePathsAndAreNotLimited(t *testing.T) {
 }
 
 func TestTargetOptionsAndInvalidBudget(t *testing.T) {
-	o := parseArgs([]string{"--target", "50", "--duration", "20m"})
-	if o.Target != 50 || o.Duration != 20*time.Minute || validateRunOptions(o) != nil {
-		t.Fatalf("wrong options: %+v", o)
+	options := func(target, duration string) (*Options, error) {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Form = map[string][]string{"target": {target}, "duration": {duration}, "niche": {"books"}}
+		return discoveryOptions(r, t.TempDir())
 	}
-	if campaignDuration(parseArgs([]string{"--target", "50"})) != 30*time.Minute {
+	o, err := options("50", "20m")
+	if err != nil || o.Target != 50 || o.Duration != 20*time.Minute {
+		t.Fatalf("wrong options: %+v %v", o, err)
+	}
+	o, err = options("50", "")
+	if err != nil || campaignDuration(o) != 30*time.Minute {
 		t.Fatal("missing default bounded budget")
 	}
-	for _, args := range [][]string{{"--duration", "oops"}, {"--duration", "-1m"}, {"--target", "0"}, {"--target", "NaN"}} {
-		if validateRunOptions(parseArgs(args)) == nil {
-			t.Fatalf("accepted invalid budget: %v", args)
+	for _, pair := range [][2]string{{"50", "oops"}, {"50", "-1m"}, {"0", "10m"}, {"NaN", "10m"}} {
+		if _, err := options(pair[0], pair[1]); err == nil {
+			t.Fatalf("accepted invalid budget: %v", pair)
 		}
 	}
+}
+
+func campaignFixtureOptions(out, name string, duration time.Duration) *Options {
+	o := defaultOptions()
+	o.Target, o.Duration, o.NoAI = 50, duration, true
+	o.SMTP, o.EmailSearch, o.Guess, o.Probe, o.JS, o.Sitemap, o.Reader = false, false, false, false, false, false, false
+	o.MaxPages, o.DelayMs, o.Quiet = 1, 0, true
+	o.OutDir, o.Out, o.Format = out, name, "json"
+	return o
 }
 
 type campaignTransport func(*http.Request) (*http.Response, error)
@@ -246,7 +261,8 @@ func TestTarget50EndToEndAcrossMultipleSearches(t *testing.T) {
 		return fixtureResponse(r, 404, ""), nil
 	})}
 	out := t.TempDir()
-	o := parseArgs([]string{"--buyers", "--niche", "coloring books", "--location", "Paris", "--target", "50", "--duration", "5s", "--no-ai", "--no-smtp", "--no-email-search", "--no-guess", "--max-pages", "1", "--no-probe", "--no-js", "--no-sitemap", "--no-reader", "--delay", "0", "--quiet", "--out-dir", out, "--out", "fixture", "--format", "json"})
+	o := campaignFixtureOptions(out, "fixture", 5*time.Second)
+	o.Buyers, o.Niche, o.Location = true, "coloring books", "Paris"
 	runOptions(o)
 	data, err := os.ReadFile(filepath.Join(out, "fixture.json"))
 	if err != nil {
@@ -320,7 +336,8 @@ func TestRunDeadlineCancelsActiveHTTPAndExports(t *testing.T) {
 	}))
 	defer site.Close()
 	out := t.TempDir()
-	o := parseArgs([]string{"--url", site.URL, "--target", "50", "--duration", "100ms", "--no-ai", "--no-smtp", "--no-email-search", "--no-guess", "--max-pages", "1", "--no-probe", "--no-js", "--no-sitemap", "--no-reader", "--delay", "0", "--quiet", "--out-dir", out, "--out", "deadline", "--format", "json"})
+	o := campaignFixtureOptions(out, "deadline", 100*time.Millisecond)
+	o.Urls = []string{site.URL}
 	before := time.Now()
 	runOptions(o)
 	if elapsed := time.Since(before); elapsed > time.Second {
@@ -350,9 +367,11 @@ func TestRunDeadlineCancelsActiveHTTPAndExports(t *testing.T) {
 	}
 }
 
-func TestInvalidTargetCLIExitsWithoutStartingSearch(t *testing.T) {
-	out, err := runCLI(t, nil, "--niche", "bookstores", "--target", "50", "--duration", "not-a-time", "--no-ai")
-	if err == nil || !strings.Contains(out, "requires a positive duration") {
-		t.Fatalf("invalid budget was silently ignored: %v %s", err, out)
+func TestInvalidBudgetCannotLaunchJob(t *testing.T) {
+	ws := newBrowserWorkspace(t.TempDir(), "localhost")
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Form = map[string][]string{"duration": {"not-a-time"}, "niche": {"books"}}
+	if _, err := ws.prepareJob(&browserJob{Kind: "Discovery"}, r); err == nil {
+		t.Fatal("invalid duration accepted")
 	}
 }

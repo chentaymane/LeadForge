@@ -25,10 +25,10 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 	var peopleMu sync.Mutex
 
 	if o.Agent && !ai.Enabled {
-		logf("%s\n", yellow(fmt.Sprintf("Note: --agent requires AI — run \"%s setup\" to add an API key. Running standard pipeline.", appCommand)))
+		logf("%s\n", "AI is unavailable. Using standard search. Check your provider in Settings.")
 	}
 	if o.Agent && ai.Enabled {
-		logf("%s %s\n", cyan("Agent"), dim("autonomous AI email hunting — the agent chooses search/crawl/deep-lookup steps"))
+		logf("%s %s\n", "Agent", "autonomous AI email hunting — the agent chooses search/crawl/deep-lookup steps")
 		seeds, emailsByAddr, businesses, failures = runAgentMode(o, ai)
 	} else {
 
@@ -38,7 +38,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 		for _, s := range seeds {
 			u, err := normalizeSeed(s)
 			if err != nil {
-				fmt.Fprintln(os.Stderr, red("Skipping invalid URL: "+s+" ("+err.Error()+")"))
+				fmt.Fprintln(os.Stderr, "Skipping invalid URL: "+s+" ("+err.Error()+")")
 				continue
 			}
 			key := u.Scheme + "://" + u.Host + strings.TrimRight(u.Path, "/")
@@ -111,13 +111,13 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 				}
 				dataMu.Unlock()
 				if info.Kind == "personal" {
-					logf("  %s %s %s\n", dim("["+se.Host+"]"), bold(se.Email), dim("(search snippet)"))
+					logf("  %s %s %s\n", "["+se.Host+"]", se.Email, "(search snippet)")
 				}
 			}
 		}
 
 		if len(seeds) > 0 {
-			logf("\n%s %d business website(s) (max %d pages each, concurrency %d) ...\n", cyan("Crawling"), len(seeds), o.MaxPages, o.Concurrency)
+			logf("\n%s %d business website(s) (max %d pages each, concurrency %d) ...\n", "Crawling", len(seeds), o.MaxPages, o.Concurrency)
 			mapPool(seeds, o.Concurrency, func(seed string) {
 				host := hostKey(seed)
 				site, err := crawlSite(seed, crawlOpts)
@@ -125,7 +125,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 					failMu.Lock()
 					failures = append(failures, SiteFailure{Seed: seed, Error: err.Error()})
 					failMu.Unlock()
-					logf("  %s %s\n", red("["+host+"] error:"), err.Error())
+					logf("  %s %s\n", "["+host+"] error:", err.Error())
 					return
 				}
 				if site.PagesFetched == 0 {
@@ -136,7 +136,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 					failMu.Lock()
 					failures = append(failures, SiteFailure{Seed: seed, Error: reason})
 					failMu.Unlock()
-					logf("  %s %s\n", red("["+host+"] error:"), reason)
+					logf("  %s %s\n", "["+host+"] error:", reason)
 				}
 				biz := &Business{Site: host, Socials: map[string]string{}}
 				for _, page := range site.Pages {
@@ -313,7 +313,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 							}
 						}
 						if rescued > 0 {
-							logf("  %s %s\n", magenta("AI"), dim(fmt.Sprintf("[%s] rescued %d email(s)", host, rescued)))
+							logf("  %s %s\n", "AI", fmt.Sprintf("[%s] rescued %d email(s)", host, rescued))
 						}
 					}
 				}
@@ -321,7 +321,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 				dataMu.Lock()
 				businesses[host] = biz
 				dataMu.Unlock()
-				logf("  %s %s — %d page(s), %s email(s) (%d personal)\n", dim("["+host+"]"), bold(firstNonEmpty(biz.Name, host)), site.PagesFetched, bold(fmt.Sprintf("%d", siteEmails)), sitePersonal)
+				logf("  %s %s — %d page(s), %s email(s) (%d personal)\n", "["+host+"]", firstNonEmpty(biz.Name, host), site.PagesFetched, fmt.Sprintf("%d", siteEmails), sitePersonal)
 			})
 		}
 
@@ -335,7 +335,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 				}
 			}
 			if len(searchSeeds) > 0 {
-				logf("\n%s for published addresses ...\n", cyan("Web search"))
+				logf("\n%s for published addresses ...\n", "Web search")
 				mapPool(searchSeeds, 2, func(seed string) {
 					host := hostKey(seed)
 					dataMu.Lock()
@@ -356,7 +356,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 								l.Context = append(l.Context, "found via web search")
 							}
 							dataMu.Unlock()
-							logf("  %s %s %s\n", dim("["+host+"]"), bold(se.Email), dim("via search"))
+							logf("  %s %s %s\n", "["+host+"]", se.Email, "via search")
 						}
 					}
 					// Named people on the site get a focused lookup for their
@@ -392,7 +392,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 							}
 							dataMu.Unlock()
 							if isNew && info.Kind == "personal" {
-								logf("  %s %s %s\n", dim("["+host+"]"), bold(se.Email), dim("for "+pc.Name))
+								logf("  %s %s %s\n", "["+host+"]", se.Email, "for "+pc.Name)
 							}
 						}
 					}
@@ -470,7 +470,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 			}
 			confirmed, unverified := guessVerifiedPatterns(allPeople, addGuess, 120, o.GuessUnverified, hints, logf)
 			if confirmed > 0 || unverified > 0 {
-				logf("  %s %d confirmed, %d unverified pattern lead(s)\n", magenta("Guess"), confirmed, unverified)
+				logf("  %s %d confirmed, %d unverified pattern lead(s)\n", "Guess", confirmed, unverified)
 			}
 		}
 
@@ -480,7 +480,7 @@ func collectBatch(o *Options, ai AIConfig, snippetEmails []snippetEvidence, logf
 			if domain == "" && len(seeds) > 0 {
 				domain = hostKey(seeds[0])
 			}
-			logf("\n%s %d person(s) ...\n", cyan("Name search"), len(o.Names))
+			logf("\n%s %d person(s) ...\n", "Name search", len(o.Names))
 			for _, name := range o.Names {
 				var qs []string
 				if domain != "" {
@@ -534,9 +534,9 @@ func qualifyLeads(o *Options, ai AIConfig, emailsByAddr map[string]*Lead, logf f
 	// dropped; inconclusive results stay marked as unknown/unverified.
 	if o.Verify && len(leads) > 0 {
 		if o.SMTP {
-			logf("\n%s %d email(s) (DNS MX + SMTP mailbox + syntax) ...\n", cyan("Verifying"), len(leads))
+			logf("\n%s %d email(s) (DNS MX + SMTP mailbox + syntax) ...\n", "Verifying", len(leads))
 		} else {
-			logf("\n%s %d email(s) (DNS MX + syntax, SMTP off) ...\n", cyan("Verifying"), len(leads))
+			logf("\n%s %d email(s) (DNS MX + syntax, SMTP off) ...\n", "Verifying", len(leads))
 		}
 		var countsMu sync.Mutex
 		counts := map[string]int{}
@@ -567,17 +567,17 @@ func qualifyLeads(o *Options, ai AIConfig, emailsByAddr map[string]*Lead, logf f
 			}
 		}
 		if len(parts) > 0 {
-			logf("  %s %s", dim("verification:"), strings.Join(parts, " · "))
+			logf("  %s %s", "verification:", strings.Join(parts, " · "))
 		}
 		if droppedInvalid > 0 {
-			logf(" %s %s", dim("·"), red(fmt.Sprintf("dropped %d invalid", droppedInvalid)))
+			logf(" %s %s", "·", fmt.Sprintf("dropped %d invalid", droppedInvalid))
 		}
 		logf("\n")
 	}
 
 	// AI lead review (personal emails only)
 	if !isCancelled() && ai.Enabled && o.AIQa && len(leads) > 0 {
-		logf("\n%s reviewing %d lead(s) ...\n", magenta("AI"), len(leads))
+		logf("\n%s reviewing %d lead(s) ...\n", "AI", len(leads))
 		const batchSize = 20
 		var kept []*Lead
 		dropped := 0
@@ -625,10 +625,10 @@ func qualifyLeads(o *Options, ai AIConfig, emailsByAddr map[string]*Lead, logf f
 			}
 		}
 		if dropped > 0 {
-			logf("  %s dropped %d non-personal/junk lead(s)\n", magenta("AI"), dropped)
+			logf("  %s dropped %d non-personal/junk lead(s)\n", "AI", dropped)
 		}
 		if reviewFailed {
-			logf("%s\n", yellow("  AI review failed for some batches — keeping leads as-is"))
+			logf("%s\n", "  AI review failed for some batches — keeping leads as-is")
 		}
 		leads = kept
 	}

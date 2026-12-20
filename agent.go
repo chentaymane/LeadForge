@@ -90,7 +90,7 @@ func newAgentState(o *Options, ai AIConfig) *agentState {
 }
 
 func (s *agentState) logf(format string, a ...any) {
-	if !s.o.Quiet && !s.o.PrintJSON {
+	if !s.o.Quiet {
 		fmt.Printf(format, a...)
 	}
 }
@@ -817,7 +817,7 @@ func (s *agentState) markPatternLead(email string, res VerifyResult, proof strin
 // even then only a single best candidate per person is kept and marked.
 func (s *agentState) toolGuessPatterns(name, domain string) string {
 	if !s.o.Guess || (!s.o.SMTP && !s.o.GuessUnverified) {
-		return "Pattern guessing is disabled (--no-guess)."
+		return "Pattern guessing is disabled."
 	}
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	domain = strings.TrimPrefix(domain, "https://")
@@ -999,7 +999,7 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 	if maxSteps <= 0 {
 		maxSteps = 14
 	}
-	state.logf("%s %s\n", magenta("AGENT"), dim("AI agent started — step-by-step deep email hunting"))
+	state.logf("%s %s\n", "AGENT", "AI agent started — step-by-step deep email hunting")
 
 	completed := false
 	summary := ""
@@ -1010,9 +1010,9 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 		raw, err := aiChatMessages(ai, msgs, 1100, 0.25, 90*time.Second)
 		if err != nil {
 			consecutiveErrors++
-			state.logf("  %s step %d: %s\n", red("AGENT"), step, err.Error())
+			state.logf("  %s step %d: %s\n", "AGENT", step, err.Error())
 			if consecutiveErrors >= 3 {
-				state.logf("  %s\n", yellow("AI provider failed repeatedly; ending the planning phase."))
+				state.logf("  %s\n", "AI provider failed repeatedly; ending the planning phase.")
 				break
 			}
 			msgs = append(msgs, ChatMessage{Role: "user", Content: "Previous request errored: " + err.Error() + ". Reply with NEXT action JSON."})
@@ -1027,12 +1027,12 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 		action := strings.ToLower(strings.TrimSpace(fmt.Sprint(parsed["action"])))
 		msgs = append(msgs, ChatMessage{Role: "assistant", Content: raw})
 		if action == "done" {
-			state.logf("  %s step %d/%d: %s\n", magenta("AGENT"), step, maxSteps, dim("done — "+truncateRunes(fmt.Sprint(parsed["summary"]), 140)))
+			state.logf("  %s step %d/%d: %s\n", "AGENT", step, maxSteps, "done — "+truncateRunes(fmt.Sprint(parsed["summary"]), 140))
 			completed = true
 			summary = fmt.Sprint(parsed["summary"])
 			break
 		}
-		state.logf("  %s step %d/%d: %s\n", magenta("AGENT"), step, maxSteps, cyan(action))
+		state.logf("  %s step %d/%d: %s\n", "AGENT", step, maxSteps, action)
 		var obs string
 		actionKey := agentActionKey(action, parsed)
 		if actionKey != "" && seenActions[actionKey] {
@@ -1044,36 +1044,36 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 			switch action {
 			case "search_web":
 				query := fmt.Sprint(parsed["query"])
-				state.logf("    %s %s => ", dim("search"), query)
+				state.logf("    %s %s => ", "search", query)
 				obs = state.toolSearchWeb(query)
 			case "crawl_site":
 				url := fmt.Sprint(parsed["url"])
-				state.logf("    %s %s => ", dim("deep crawl"), url)
+				state.logf("    %s %s => ", "deep crawl", url)
 				obs = state.toolCrawlSite(url)
 			case "fetch_page":
 				url := fmt.Sprint(parsed["url"])
-				state.logf("    %s %s => ", dim("fetch"), url)
+				state.logf("    %s %s => ", "fetch", url)
 				obs = state.toolFetchPage(url)
 			case "deep_person":
 				name := fmt.Sprint(parsed["name"])
 				domain := fmt.Sprint(parsed["domain"])
-				state.logf("    %s %s@%s => ", dim("deep person"), name, domain)
+				state.logf("    %s %s@%s => ", "deep person", name, domain)
 				obs = state.toolDeepPerson(name, domain)
 			case "guess_patterns":
 				name := fmt.Sprint(parsed["name"])
 				domain := fmt.Sprint(parsed["domain"])
-				state.logf("    %s %s@%s => ", dim("patterns"), name, domain)
+				state.logf("    %s %s@%s => ", "patterns", name, domain)
 				obs = state.toolGuessPatterns(name, domain)
 			case "verify_email":
 				email := fmt.Sprint(parsed["email"])
-				state.logf("    %s %s => ", dim("verify"), email)
+				state.logf("    %s %s => ", "verify", email)
 				res := state.verifyLead(email)
 				obs = fmt.Sprintf("Email %s: status=%s mx_valid=%v smtp=%s verified=%v reason=%s", email, res.Status, res.MXValid, res.SMTP, res.Verified, res.Reason)
 			default:
 				obs = "Unknown action: " + action + ". Use one of the allowed actions."
 			}
 		}
-		state.logf("%s\n", dim(strResult(obs)))
+		state.logf("%s\n", strResult(obs))
 		if len(obs) > 6000 {
 			obs = obs[:6000] + "\n...(truncated)"
 		}
@@ -1082,13 +1082,13 @@ func runAgentMode(o *Options, ai AIConfig) (seeds []string, emails map[string]*L
 	}
 	if !completed {
 		if isCancelled() {
-			state.logf("  %s\n", yellow("AGENT stopped by cancellation"))
+			state.logf("  %s\n", "AGENT stopped by cancellation")
 		} else {
-			state.logf("  %s\n", dim("AGENT finished (step limit reached)"))
+			state.logf("  %s\n", "AGENT finished (step limit reached)")
 		}
 	}
 	if summary != "" && !o.Quiet {
-		state.logf("  %s %s\n", magenta("Summary:"), summary)
+		state.logf("  %s %s\n", "Summary:", summary)
 	}
 	return state.seeds, state.emails, state.businesses, state.failures
 }

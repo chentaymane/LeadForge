@@ -123,7 +123,7 @@ add_path_line() {
 
 case ":$PATH:" in
 	*":$INSTALL_DIR:"*)
-		ok "Run from any folder: leadforge --version"
+		ok "Run from any folder: leadforge"
 		;;
 	*)
 		UPDATED=0
@@ -147,7 +147,7 @@ case ":$PATH:" in
 		if [ "$UPDATED" -eq 1 ]; then
 			ok "Added $INSTALL_DIR to PATH in your shell profile"
 			printf '%sRestart your terminal or run: exec $SHELL -l%s\n' "$DIM" "$RESET"
-			printf 'Then run from any folder: %s\n' "$APP --version"
+			printf 'Then run from any folder: %s\n' "$APP"
 		else
 			printf '%sNote:%s %s is not on PATH. Add it to PATH or re-run with a folder that is.\n' "$DIM" "$RESET" "$INSTALL_DIR"
 		fi

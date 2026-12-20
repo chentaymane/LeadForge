@@ -814,7 +814,7 @@ func guessVerifiedPatterns(people map[string][]PersonCandidate, add func(email, 
 			case "valid":
 				if add(cand, t.Domain, "pattern:"+t.Name, t.Name, t.Role, "smtp") {
 					atomic.AddInt32(&confirmedCount, 1)
-					logf("  %s %s %s\n", green("✚ SMTP-verified:"), bold(cand), dim("("+t.Name+")"))
+					logf("  %s %s %s\n", "✚ SMTP-verified:", cand, "("+t.Name+")")
 				}
 				proven = true
 			case "invalid":

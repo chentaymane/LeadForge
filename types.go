@@ -60,16 +60,13 @@ type Business struct {
 
 type Options struct {
 	Urls               []string
-	Files              []string
 	Niche              string
 	Buyers             bool
 	Location           string
 	Names              []string
-	NameFiles          []string
 	Domain             string
 	Target             int
 	Duration           time.Duration
-	ArgumentErrors     []string
 	Limit              int
 	MaxPages           int
 	Probe              bool
@@ -91,7 +88,6 @@ type Options struct {
 	IncludeRole        bool
 	MinScore           int
 	Quiet              bool
-	PrintJSON          bool
 	IncludeDirectories bool
 	Reader             bool
 	Guess              bool
@@ -110,9 +106,6 @@ type Options struct {
 	Pitch              string
 	Agent              bool
 	AgentSteps         int
-	Menu               bool
-	Help               bool
-	Version            bool
 }
 
 func defaultOptions() *Options {

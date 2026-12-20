@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,91 +21,43 @@ type VerificationRow struct {
 func verifyStatusLabel(status string) string {
 	switch status {
 	case "valid":
-		return green("✓ valid")
+		return "✓ valid"
 	case "domain_valid":
-		return cyan("✓ mx-ok")
+		return "✓ mx-ok"
 	case "catchall":
-		return yellow("catch-all")
+		return "catch-all"
 	case "invalid":
-		return red("✗ invalid")
+		return "✗ invalid"
 	case "unknown":
-		return dim("? unknown")
+		return "? unknown"
 	default:
 		return status
 	}
 }
 
-func verifyUsage(fs *flag.FlagSet) {
-	fmt.Fprintln(os.Stderr, bold("LeadForge verify")+" — check email lists for validity without sending mail")
-	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, bold("USAGE"))
-	fmt.Fprintln(os.Stderr, "  leadforge verify --email a@b.com,c@d.com")
-	fmt.Fprintln(os.Stderr, "  leadforge verify --file leads.csv --smtp --out checked")
-	fmt.Fprintln(os.Stderr, "  cat emails.txt | leadforge verify --file - --json")
-	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, bold("CHECKS"))
-	fmt.Fprintln(os.Stderr, "  syntax · disposable domain · DNS MX / DoH · optional SMTP RCPT (no DATA)")
-	fmt.Fprintln(os.Stderr, "  statuses: valid, domain_valid, catchall, unknown, invalid")
-	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, bold("OPTIONS"))
-	fs.PrintDefaults()
+type verificationTask struct {
+	File, Out string
+	SMTP      bool
+	Duration  time.Duration
 }
 
-func runVerifyCommand(args []string) error {
-	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	file := fs.String("file", "", "TXT, CSV or JSON email list; - for stdin")
-	email := fs.String("email", "", "comma-separated addresses")
-	out := fs.String("out", "verified", "output base path")
-	smtp := fs.Bool("smtp", false, "check SMTP mailbox acceptance (never sends a message)")
-	asJSON := fs.Bool("json", false, "print JSON")
-	workers := fs.Int("workers", 6, "parallel verification workers (1-32)")
-	duration := fs.Duration("duration", 0, "overall time budget; saves partial results when reached")
-	timeout := fs.Duration("timeout", 6*time.Second, "timeout per network operation")
-	fs.Usage = func() { verifyUsage(fs) }
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected positional arguments; use --email or --file")
-	}
-	if *file != "" && *email != "" {
-		return fmt.Errorf("choose either --file or --email")
-	}
-	if *timeout <= 0 || *timeout > 30*time.Second {
-		return fmt.Errorf("timeout must be between 0 and 30s")
-	}
-	if *file == "" && *email == "" {
-		fs.Usage()
-		return fmt.Errorf("provide --email or --file")
-	}
-	if strings.TrimSpace(*out) == "" {
-		return fmt.Errorf("output basename cannot be empty")
-	}
-	var contacts []Contact
-	var err error
-	if *file != "" {
-		contacts, err = readContactFile(*file)
-	} else {
-		contacts, err = readContacts([]byte(*email))
-	}
+func verifyList(job verificationTask) error {
+	file, out, duration := job.File, job.Out, job.Duration
+	contacts, err := readContactFile(file)
 	if err != nil {
 		return err
 	}
-	if *workers < 1 || *workers > 32 {
-		return fmt.Errorf("workers must be between 1 and 32")
-	}
-	if *duration < 0 {
+	if duration < 0 {
 		return fmt.Errorf("duration cannot be negative")
 	}
 	for _, ext := range []string{".csv", ".json", ".ready.csv"} {
-		if *file != "" && *file != "-" && sameFilePath(*file, *out+ext) {
-			return fmt.Errorf("output would overwrite the input file; choose another --out")
+		if sameFilePath(file, out+ext) {
+			return fmt.Errorf("output would overwrite the input file")
 		}
 	}
-	if *duration > 0 {
+	if duration > 0 {
 		parent := runContext
-		ctx, cancel := context.WithTimeout(parent, *duration)
+		ctx, cancel := context.WithTimeout(parent, duration)
 		runContext = ctx
 		defer func() { cancel(); runContext = parent }()
 	}
@@ -118,13 +69,12 @@ func runVerifyCommand(args []string) error {
 		rows[i] = VerificationRow{Email: c.Email, VerifyResult: VerifyResult{Status: "unknown", Reason: "Not checked: run stopped before verification."}}
 	}
 	var done atomic.Int32
-	mapPool(indices, *workers, func(i int) {
-		rows[i] = VerificationRow{Email: contacts[i].Email, VerifyResult: verifyAddress(contacts[i].Email, *timeout, *smtp)}
+	mapPool(indices, 6, func(i int) {
+		rows[i] = VerificationRow{Email: contacts[i].Email, VerifyResult: verifyAddress(contacts[i].Email, 6*time.Second, job.SMTP)}
 		checked[i] = true
 		n := done.Add(1)
-		if !*asJSON {
-			fmt.Printf("  %s %d/%d  %-40s %s\n", cyan("·"), n, len(contacts), terminalText(contacts[i].Email), verifyStatusLabel(rows[i].Status))
-		}
+
+		fmt.Printf("  %s %d/%d  %-40s %s\n", "·", n, len(contacts), logText(contacts[i].Email), verifyStatusLabel(rows[i].Status))
 	})
 	counts := map[string]int{}
 	var records, ready []map[string]string
@@ -194,21 +144,17 @@ func runVerifyCommand(args []string) error {
 	for _, file := range []struct {
 		path string
 		data []byte
-	}{{*out + ".json", append(b, '\n')}, {*out + ".csv", csvBytes}, {*out + ".ready.csv", readyBytes}} {
+	}{{out + ".json", append(b, '\n')}, {out + ".csv", csvBytes}, {out + ".ready.csv", readyBytes}} {
 		if err := writePrivateFile(file.path, file.data); err != nil {
 			return err
 		}
 	}
-	if *asJSON {
-		fmt.Println(string(b))
-	} else {
-		if isCancelled() {
-			fmt.Println(yellow("Verification stopped; partial results were saved, including unchecked rows."))
-		}
-		fmt.Printf("\n%s %d checked · %d ready · %d invalid · %d unchecked\n", bold("Results:"), done.Load(), len(ready), counts["invalid"], stats["not_checked"])
-		fmt.Printf("%s %s.json, %s.csv and %s.ready.csv\n", green("Wrote"), *out, *out, *out)
-		fmt.Println(dim("Ready includes mail-routing checks; it does not guarantee mailbox delivery or inbox placement."))
+	if isCancelled() {
+		fmt.Println("Verification stopped; partial results were saved, including unchecked rows.")
 	}
+	fmt.Printf("\n%s %d checked · %d ready · %d invalid · %d unchecked\n", "Results:", done.Load(), len(ready), counts["invalid"], stats["not_checked"])
+	fmt.Printf("%s %s.json, %s.csv and %s.ready.csv\n", "Wrote", out, out, out)
+	fmt.Println("Ready includes mail-routing checks; it does not guarantee mailbox delivery or inbox placement.")
 	return nil
 }
 

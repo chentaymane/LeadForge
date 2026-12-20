@@ -25,9 +25,6 @@ func campaignDuration(o *Options) time.Duration {
 }
 
 func validateRunOptions(o *Options) error {
-	if len(o.ArgumentErrors) > 0 {
-		return fmt.Errorf("%s", strings.Join(o.ArgumentErrors, "; "))
-	}
 	if o.Target < 0 || o.Duration < 0 {
 		return fmt.Errorf("target and duration must be positive")
 	}
@@ -182,7 +179,7 @@ func executeCampaign(ctx context.Context, o *Options, h campaignHooks) campaignR
 			if o.Target > 0 {
 				progress = fmt.Sprintf("%d/%d matching emails", count, o.Target)
 			}
-			h.Log("\n%s round %d: %s · %d sites attempted\n", cyan("Progress"), result.Rounds, progress, len(result.Seeds))
+			h.Log("\n%s round %d: %s · %d sites attempted\n", "Progress", result.Rounds, progress, len(result.Seeds))
 		}
 		if !persistent {
 			result.StopReason = "completed"
@@ -199,7 +196,7 @@ func executeCampaign(ctx context.Context, o *Options, h campaignHooks) campaignR
 		if count == before && len(part.Seeds) == 0 && !batch.Agent {
 			idle++
 			delay := time.Duration(minInt(idle, 6)) * 5 * time.Second
-			h.Log("  %s\n", dim(fmt.Sprintf("No new matching emails; trying other sources after %s (Ctrl+C saves and stops).", delay)))
+			h.Log("  %s\n", fmt.Sprintf("No new matching emails; trying other sources after %s (Ctrl+C saves and stops).", delay))
 			if !h.Wait(delay) {
 				continue
 			}
@@ -215,7 +212,7 @@ func executeCampaign(ctx context.Context, o *Options, h campaignHooks) campaignR
 
 func runSearchCampaign(o *Options, ai AIConfig, outDir string, logf func(string, ...any)) campaignResult {
 	if o.Agent && !ai.Enabled {
-		logf("%s\n", yellow("AI agent is unavailable; continuing with standard discovery."))
+		logf("%s\n", "AI agent is unavailable; continuing with standard discovery.")
 	}
 	planner := newDiscoveryPlanner(o, ai, logf)
 	first := true
@@ -225,8 +222,8 @@ func runSearchCampaign(o *Options, ai AIConfig, outDir string, logf func(string,
 		if o.Target > 0 {
 			goal = fmt.Sprintf("%d matching emails", o.Target)
 		}
-		logf("%s %s · time budget %s · Ctrl+C saves partial results\n", cyan("Goal"), goal, campaignDuration(o))
-		logf("  %s\n", dim("Targets count unique emails after your filters; unconfirmed guesses do not count."))
+		logf("%s %s · time budget %s · Ctrl+C saves partial results\n", "Goal", goal, campaignDuration(o))
+		logf("  %s\n", "Targets count unique emails after your filters; unconfirmed guesses do not count.")
 	}
 	hooks := campaignHooks{
 		Log:  logf,
@@ -265,7 +262,7 @@ func runSearchCampaign(o *Options, ai AIConfig, outDir string, logf func(string,
 				part.Leads = append(part.Leads, l)
 			}
 			if batch.Agent && persistent {
-				logf("  %s\n", dim("AI planning budget finished; continuing discovery toward the email target."))
+				logf("  %s\n", "AI planning budget finished; continuing discovery toward the email target.")
 			}
 			return part
 		},
@@ -294,7 +291,7 @@ func runSearchCampaign(o *Options, ai AIConfig, outDir string, logf func(string,
 					if o.Target > 0 {
 						goal = fmt.Sprintf("%d/%d accepted emails", matched.Load(), o.Target)
 					}
-					logf("  %s %s%s\n", cyan("Still searching:"), goal, remaining)
+					logf("  %s %s%s\n", "Still searching:", goal, remaining)
 				}
 			}
 		}()
@@ -306,7 +303,7 @@ func runSearchCampaign(o *Options, ai AIConfig, outDir string, logf func(string,
 				fmt.Fprintln(os.Stderr, "Progress save failed: "+err.Error())
 			}
 		}
-		logf("  %s %s\n", dim("Progress file:"), checkpoint)
+		logf("  %s %s\n", "Progress file:", checkpoint)
 	}
 	return executeCampaign(runContext, o, hooks)
 }

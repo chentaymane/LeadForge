@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,9 +20,8 @@ import (
 )
 
 const (
-	version    = "7.1.0"
-	appName    = "LeadForge"
-	appCommand = "leadforge"
+	version = "8.0.0"
+	appName = "LeadForge"
 )
 
 const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -256,14 +254,6 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func resolveInputPath(cwd, path string) string {
-	if filepath.IsAbs(path) {
-		return path
-	}
-	return filepath.Join(cwd, path)
-}
-
-// mapPool runs fn concurrently over items using at most n workers.
 func mapPool[T any](items []T, concurrency int, fn func(T)) {
 	if len(items) == 0 {
 		return
@@ -303,31 +293,6 @@ sendItems:
 
 // ---------------- colors ----------------
 
-var colorEnabled = func() bool {
-	if os.Getenv("NO_COLOR") != "" {
-		return false
-	}
-	fi, err := os.Stdout.Stat()
-	return err == nil && (fi.Mode()&os.ModeCharDevice) != 0
-}()
-
-func wrapColor(code, s string) string {
-	if !colorEnabled {
-		return s
-	}
-	return "\x1b[" + code + "m" + s + "\x1b[0m"
-}
-
-func bold(s string) string    { return wrapColor("1", s) }
-func dim(s string) string     { return wrapColor("2", s) }
-func red(s string) string     { return wrapColor("31", s) }
-func green(s string) string   { return wrapColor("32", s) }
-func yellow(s string) string  { return wrapColor("33", s) }
-func blue(s string) string    { return wrapColor("34", s) }
-func magenta(s string) string { return wrapColor("35", s) }
-func cyan(s string) string    { return wrapColor("36", s) }
-func gray(s string) string    { return wrapColor("90", s) }
-
 func csvEscape(v string) string {
 	if strings.ContainsAny(v, ",\"\n\r") {
 		return `"` + strings.ReplaceAll(v, `"`, `""`) + `"`
@@ -351,12 +316,4 @@ func htmlEscape(s string) string {
 	s = strings.ReplaceAll(s, ">", "&gt;")
 	s = strings.ReplaceAll(s, `"`, "&quot;")
 	return s
-}
-
-func isTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return (fi.Mode() & os.ModeCharDevice) != 0
 }

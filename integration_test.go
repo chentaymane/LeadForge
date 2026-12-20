@@ -35,75 +35,56 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func runCLI(t *testing.T, env []string, args ...string) (string, error) {
+func runTestWorker(t *testing.T, task workspaceTask) (string, error) {
 	t.Helper()
-	cmd := exec.Command(testBin, args...)
-	cmd.Env = append(os.Environ(), env...)
+	input, err := json.Marshal(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(testBin)
+	cmd.Env = append(os.Environ(), "LEADFORGE_INTERNAL_WORKER=1")
+	cmd.Stdin = strings.NewReader(string(input))
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
-func TestParseArgsPositionalDoesNotSwallowFlags(t *testing.T) {
-	o := parseArgs([]string{
-		"yoga studios Lyon",
-		"--format", "csv,json",
-		"--out", "custom",
-		"--out-dir", "/tmp/out",
-	})
-	if o.Niche != "yoga studios Lyon" {
-		t.Fatalf("positional niche not captured: %q", o.Niche)
+func testSettings(t *testing.T, body string) string {
+	t.Helper()
+	ws := newBrowserWorkspace(t.TempDir(), "127.0.0.1:12345")
+	for _, method := range []string{"POST", "GET"} {
+		req := httptest.NewRequest(method, "http://"+ws.host+"/api/settings", strings.NewReader(body))
+		req.Header.Set("X-LeadForge-Token", ws.token)
+		res := httptest.NewRecorder()
+		ws.handler().ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("settings: %s", res.Body.String())
+		}
+		if method == "GET" {
+			return res.Body.String()
+		}
 	}
-	if o.Format != "csv,json" || o.Out != "custom" || o.OutDir != "/tmp/out" {
-		t.Fatalf("flags after positional were swallowed: format=%q out=%q outDir=%q", o.Format, o.Out, o.OutDir)
-	}
+	return ""
+}
 
-	o = parseArgs([]string{
-		"--buyers", "--niche", "coloring books", "--limit", "5", "--max-pages", "2",
-		"--no-verify", "--delay", "0", "--format", "json,csv", "--out", "color-buyers",
-		"--out-dir", "/tmp/live-color",
-	})
-	if o.DelayMs != 0 || o.Format != "json,csv" || o.Out != "color-buyers" || o.OutDir != "/tmp/live-color" || o.Verify || len(o.Names) != 0 {
-		t.Fatalf("unexpected parse result: delay=%d format=%q out=%q outDir=%q verify=%v names=%v", o.DelayMs, o.Format, o.Out, o.OutDir, o.Verify, o.Names)
+func TestWebLauncher(t *testing.T) {
+	out, err := exec.Command(testBin, "--version").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != version {
+		t.Fatalf("version: %v %s", err, out)
+	}
+	for _, arg := range []string{"send", "setup", "verify", "--niche", "install"} {
+		if err := exec.Command(testBin, arg).Run(); err == nil {
+			t.Fatalf("legacy command accepted: %s", arg)
+		}
 	}
 }
 
-func TestPathContainsDir(t *testing.T) {
-	root := t.TempDir()
-	d1 := filepath.Join(root, "one", "bin")
-	d2 := filepath.Join(root, "two", "bin")
-	pathEnv := d1 + string(os.PathListSeparator) + d2
-	if !pathContainsDir(pathEnv, d2) {
-		t.Errorf("expected %s to be on PATH %s", d2, pathEnv)
-	}
-	if !pathContainsDir(pathEnv, d2+string(os.PathSeparator)) {
-		t.Errorf("trailing separator should still match")
-	}
-	if pathContainsDir(pathEnv, filepath.Join(root, "missing")) {
-		t.Errorf("unexpected PATH match")
-	}
-}
-
-func TestInstallCommandCopiesBinary(t *testing.T) {
-	dir := t.TempDir()
-	out, err := runCLI(t, nil, "install", "--dir", dir, "--no-modify-path")
-	if err != nil {
-		t.Fatalf("install failed: %v\n%s", err, out)
-	}
-	target := filepath.Join(dir, installBinaryName())
-	fi, err := os.Stat(target)
-	if err != nil {
-		t.Fatalf("installed binary missing at %s: %v\n%s", target, err, out)
-	}
-	if fi.Size() == 0 {
-		t.Fatalf("installed binary is empty")
-	}
-	verOut, err := exec.Command(target, "--version").CombinedOutput()
-	if err != nil {
-		t.Fatalf("installed binary is not runnable: %v\n%s", err, verOut)
-	}
-	if strings.TrimSpace(string(verOut)) != version {
-		t.Errorf("installed --version = %q, want %q", strings.TrimSpace(string(verOut)), version)
-	}
+func fixtureOptions(site, dir, out string, pages int) *Options {
+	o := defaultOptions()
+	o.Urls = []string{site}
+	o.OutDir, o.Out = dir, out
+	o.NoAI, o.KeepOffDomain = true, true
+	o.MaxPages, o.DelayMs, o.Sitemap = pages, 0, false
+	return o
 }
 
 func TestClassificationPersonalOnly(t *testing.T) {
@@ -164,7 +145,8 @@ func TestExtractAndOutputs(t *testing.T) {
 
 	outDir := t.TempDir()
 	outBase := filepath.Join(outDir, "biz")
-	o := parseArgs([]string{"--url", site.URL, "--keep-off-domain", "--no-ai", "--out", "biz", "--out-dir", outDir, "--layout", "business", "--preset", "crm", "--format", "all", "--max-pages", "3", "--no-sitemap", "--delay", "0"})
+	o := fixtureOptions(site.URL, outDir, "biz", 3)
+	o.Layout, o.Preset = "business", "crm"
 	runOptions(o)
 
 	for _, ext := range []string{"csv", "tsv", "xlsx", "json", "jsonl", "html", "md", "txt"} {
@@ -300,10 +282,13 @@ func TestAISetupAndEvidenceReview(t *testing.T) {
 
 	// setup saves config in temp config dir
 	cfgDir := t.TempDir()
-	env := []string{"LEADFORGE_CONFIG_DIR=" + cfgDir}
-	out, err := runCLI(t, env, "setup", "--ai-provider", "custom", "--ai-base", aiServer.URL+"/v1", "--ai-model", "mock-1", "--ai-key", "test-key")
-	if err != nil {
-		t.Fatalf("setup failed: %v\n%s", err, out)
+	t.Setenv("LEADFORGE_CONFIG_DIR", cfgDir)
+	settings := testSettings(t, fmt.Sprintf(`{"kind":"ai","ai":{"provider":"custom","model":"mock-1","apiKey":"test-key","baseUrl":"%s/v1"}}`, aiServer.URL))
+	if strings.Contains(settings, "test-key") {
+		t.Fatal("settings exposed API key")
+	}
+	if _, err := testAI(ai); err != nil {
+		t.Fatal(err)
 	}
 	cfgBytes, err := os.ReadFile(filepath.Join(cfgDir, "config.json"))
 	if err != nil {
@@ -314,7 +299,7 @@ func TestAISetupAndEvidenceReview(t *testing.T) {
 		t.Errorf("config content wrong: %s", string(cfgBytes))
 	}
 	if atomic.LoadInt32(&pingCalls) == 0 {
-		t.Errorf("setup did not test AI connection")
+		t.Errorf("AI connection test did not reach provider")
 	}
 
 	// Published address without company metadata -> AI analysis and review.
@@ -330,9 +315,10 @@ func TestAISetupAndEvidenceReview(t *testing.T) {
 
 	outDir := t.TempDir()
 	outBase := filepath.Join(outDir, "ai")
-	out, err = runCLI(t, env,
-		"--url", site.URL, "--keep-off-domain", "--pitch", "I sell handcrafted bookmarks",
-		"--out", "ai", "--out-dir", outDir, "--max-pages", "2", "--no-sitemap", "--delay", "0")
+	o := fixtureOptions(site.URL, outDir, "ai", 2)
+	o.NoAI = false
+	o.Pitch = "I sell handcrafted bookmarks"
+	out, err := runTestWorker(t, workspaceTask{Discovery: o})
 	if err != nil {
 		t.Fatalf("AI run failed: %v\n%s", err, out)
 	}
@@ -373,13 +359,8 @@ func TestAISetupAndEvidenceReview(t *testing.T) {
 		t.Errorf("outreach missing from HTML")
 	}
 
-	// providers command lists free routers
-	pout, err := runCLI(t, env, "providers")
-	if err != nil {
-		t.Fatalf("providers failed: %v", err)
-	}
 	for _, name := range []string{"tokenrouter", "freellm", "omnirouter", "9router"} {
-		if !strings.Contains(pout, name) {
+		if !strings.Contains(settings, name) {
 			t.Errorf("providers output missing %s", name)
 		}
 	}
@@ -524,11 +505,10 @@ func TestAgentMode(t *testing.T) {
 	defer aiServer.Close()
 
 	outDir := t.TempDir()
-	out, err := runCLI(t, []string{},
-		"--agent", "--steps", "5", "--url", site.URL, "--keep-off-domain",
-		"--ai-provider", "custom", "--ai-base", aiServer.URL+"/v1", "--ai-model", "mock-1", "--ai-key", "test-key",
-		"--no-ai-qa",
-		"--out", "agent", "--out-dir", outDir, "--max-pages", "4", "--no-sitemap", "--delay", "0")
+	o := fixtureOptions(site.URL, outDir, "agent", 4)
+	o.NoAI, o.Agent, o.AgentSteps, o.AIQa = false, true, 5, false
+	o.AIProvider, o.AIBase, o.AIModel, o.AIKey = "custom", aiServer.URL+"/v1", "mock-1", "test-key"
+	out, err := runTestWorker(t, workspaceTask{Discovery: o})
 	if err != nil {
 		t.Fatalf("agent run failed: %v\n%s", err, out)
 	}
@@ -572,23 +552,22 @@ func TestNoAIOverrides(t *testing.T) {
 	}))
 	defer site.Close()
 	outDir := t.TempDir()
-	out, err := runCLI(t, []string{}, "--url", site.URL, "--keep-off-domain", "--no-ai", "--out", "x", "--out-dir", outDir, "--max-pages", "1", "--no-sitemap", "--delay", "0")
+	out, err := runTestWorker(t, workspaceTask{Discovery: fixtureOptions(site.URL, outDir, "x", 1)})
 	if err != nil {
 		t.Fatalf("no-ai run failed: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "x.csv")); err != nil {
 		t.Errorf("output missing: %v", err)
 	}
-	jsonOutDir := t.TempDir()
-	jsonOut, err := runCLI(t, []string{}, "--url", site.URL, "--keep-off-domain", "--no-ai", "--json", "--out", "json", "--out-dir", jsonOutDir, "--max-pages", "1", "--no-sitemap", "--delay", "0")
+	jsonOut, err := os.ReadFile(filepath.Join(outDir, "x.json"))
 	if err != nil {
-		t.Fatalf("json run failed: %v\n%s", err, jsonOut)
+		t.Fatal(err)
 	}
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(jsonOut), &payload); err != nil {
-		t.Fatalf("--json emitted non-JSON progress: %v\n%s", err, jsonOut)
+		t.Fatalf("Invalid JSON report: %v\n%s", err, jsonOut)
 	}
 	if payload["leads"] == nil {
-		t.Fatalf("--json payload missing leads: %s", jsonOut)
+		t.Fatalf("JSON report missing leads: %s", jsonOut)
 	}
 }

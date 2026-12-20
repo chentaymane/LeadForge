@@ -42,20 +42,12 @@ func emailColumn(s string) bool {
 }
 
 func readContactFile(path string) ([]Contact, error) {
-	var reader io.Reader
-	var f *os.File
-	if path == "-" {
-		reader = os.Stdin
-	} else {
-		var err error
-		f, err = os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		reader = f
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, maxContactFileBytes+1))
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxContactFileBytes+1))
 	if err != nil {
 		return nil, err
 	}

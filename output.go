@@ -32,46 +32,6 @@ func dirWritable(dir string) bool {
 	return true
 }
 
-// resolveOutputDir picks the folder used for output files. Explicit --out-dir
-// wins; then the current folder; then Desktop\leadforge-leads, ~/leadforge-leads
-// and finally the system temp folder. The returned note explains a fallback.
-func resolveOutputDir(cwd, explicit string) (string, string) {
-	if strings.TrimSpace(explicit) != "" {
-		dir := explicit
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(cwd, explicit)
-		}
-		if dirWritable(dir) {
-			return dir, ""
-		}
-		fallback := fallbackOutputDir()
-		return fallback, fmt.Sprintf("Output folder %q is not writable; writing to %s instead.", dir, fallback)
-	}
-	if dirWritable(cwd) {
-		return cwd, ""
-	}
-	fallback := fallbackOutputDir()
-	return fallback, fmt.Sprintf("Current folder %q is not writable; writing to %s instead.", cwd, fallback)
-}
-
-func fallbackOutputDir() string {
-	home, _ := os.UserHomeDir()
-	var candidates []string
-	if home != "" {
-		if desktop := filepath.Join(home, "Desktop"); dirWritable(desktop) {
-			candidates = append(candidates, filepath.Join(desktop, "leadforge-leads"))
-		}
-		candidates = append(candidates, filepath.Join(home, "leadforge-leads"))
-	}
-	candidates = append(candidates, filepath.Join(os.TempDir(), "leadforge-leads"))
-	for _, c := range candidates {
-		if dirWritable(c) {
-			return c
-		}
-	}
-	return os.TempDir()
-}
-
 var allFormats = []string{"csv", "xlsx", "json", "jsonl", "html", "md", "txt", "tsv"}
 var supportedFormats = map[string]bool{
 	"csv": true, "xlsx": true, "json": true, "jsonl": true, "html": true, "md": true, "txt": true, "tsv": true,

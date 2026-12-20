@@ -61,28 +61,19 @@ func singleMailAddress(value string) (*mail.Address, error) {
 	}
 	address, err := mail.ParseAddress(strings.TrimSpace(value))
 	if err != nil || !validMailboxSyntax(address.Address) {
-		return nil, fmt.Errorf("invalid email address %q", terminalText(value))
+		return nil, fmt.Errorf("invalid email address %q", logText(value))
 	}
 	return address, nil
 }
 
-func validateSenderConfig(cfg SenderConfig, delivery bool) error {
+func validateSenderConfig(cfg SenderConfig) error {
 	if _, err := singleMailAddress(cfg.From); err != nil {
-		return fmt.Errorf("sender address: %w; run 'leadforge send setup' or pass --from", err)
+		return fmt.Errorf("sender address: %w; enter a From address in Email sender or Settings", err)
 	}
 	if cfg.ReplyTo != "" {
 		if _, err := singleMailAddress(cfg.ReplyTo); err != nil {
 			return fmt.Errorf("reply-to: %w", err)
 		}
-	}
-	if !delivery {
-		return nil
-	}
-	if err := validateSMTPServer(cfg); err != nil {
-		return err
-	}
-	if cfg.Username != "" && os.Getenv("LEADFORGE_SMTP_PASSWORD") == "" {
-		return fmt.Errorf("set LEADFORGE_SMTP_PASSWORD in your terminal; passwords are not stored in the project")
 	}
 	return nil
 }
@@ -294,12 +285,12 @@ func redactSendError(err error, password string) error {
 	if password != "" {
 		message = strings.ReplaceAll(message, password, "[redacted]")
 	}
-	return fmt.Errorf("%s", terminalText(message))
+	return fmt.Errorf("%s", logText(message))
 }
 
 func validateSMTPServer(cfg SenderConfig) error {
 	if cfg.Host == "" || strings.ContainsAny(cfg.Host, "/\\\r\n\x00 ") {
-		return fmt.Errorf("configure a valid SMTP hostname with 'leadforge send setup'")
+		return fmt.Errorf("configure a valid SMTP hostname in Settings")
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return fmt.Errorf("SMTP port must be between 1 and 65535")

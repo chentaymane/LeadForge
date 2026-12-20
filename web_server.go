@@ -59,14 +59,14 @@ func randBytes(n int) []byte {
 }
 
 func runBrowser(args []string) error {
-	flags := flag.NewFlagSet("web", flag.ContinueOnError)
+	flags := flag.NewFlagSet("leadforge", flag.ContinueOnError)
 	port := flags.Int("port", 0, "local browser port (default: choose a free port)")
 	noOpen := flags.Bool("no-open", false, "print the URL without opening a browser")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected browser arguments")
+		return fmt.Errorf("Open LeadForge with no arguments and use the browser workspace")
 	}
 	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
 	if err != nil {
@@ -244,7 +244,7 @@ func (s *browserWorkspace) startJob(w http.ResponseWriter, r *http.Request) {
 	}
 	title := []rune(strings.TrimSpace(j.Title))
 	j.Title = string(title[:min(80, len(title))])
-	args, err := s.prepareJob(j, r)
+	task, err := s.prepareJob(j, r)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		http.Error(w, err.Error(), 400)
@@ -261,7 +261,7 @@ func (s *browserWorkspace) startJob(w http.ResponseWriter, r *http.Request) {
 	if kind == "Preview" {
 		j.Status = "Ready"
 	} else {
-		s.launchCommand(j, args)
+		s.launchWorker(j, task)
 	}
 	s.mu.Unlock()
 	webJSON(w, map[string]string{"id": j.ID})
@@ -318,63 +318,88 @@ func (s *browserWorkspace) contactInput(r *http.Request, destination string) err
 	return os.WriteFile(destination, data, 0600)
 }
 
-func (s *browserWorkspace) prepareJob(j *browserJob, r *http.Request) ([]string, error) {
+func discoveryOptions(r *http.Request, dir string) (*Options, error) {
+	o := defaultOptions()
+	value := func(key string) string { return strings.TrimSpace(r.FormValue(key)) }
+	o.OutDir = dir
+	o.Niche, o.Location, o.Domain, o.Pitch = value("niche"), value("location"), value("domain"), value("pitch")
+	o.Buyers = value("mode") == "buyers"
+	o.Agent, o.NoAI = value("ai") == "agent", value("ai") == "off"
+	o.Verify, o.IncludeRole = value("verify") == "on", value("include-role") == "on"
+	o.SMTP, o.RespectRobots = value("no-smtp") != "on", value("respect-robots") == "on"
+	for _, name := range strings.Split(value("names"), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			o.Names = append(o.Names, name)
+		}
+	}
+	for _, raw := range strings.FieldsFunc(value("sites"), func(c rune) bool { return c == '\n' || c == ',' }) {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		seed, err := normalizeSeed(strings.TrimSpace(raw))
+		if err != nil || (seed.Scheme != "http" && seed.Scheme != "https") {
+			return nil, fmt.Errorf("Enter valid HTTP or HTTPS websites")
+		}
+		o.Urls = append(o.Urls, seed.String())
+	}
+	if o.Niche == "" && len(o.Urls) == 0 && len(o.Names) == 0 && o.Domain == "" {
+		return nil, fmt.Errorf("Enter a niche, website, name, or domain")
+	}
+	if raw := value("duration"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("Enter a positive time budget such as 30m or 2h")
+		}
+		o.Duration = d
+	}
+	for _, field := range []struct {
+		key, label string
+		dest       *int
+		max        int
+	}{
+		{"target", "Email target", &o.Target, 0}, {"pages", "Pages per website", &o.MaxPages, 72}, {"steps", "AI planning steps", &o.AgentSteps, 40},
+	} {
+		raw := value(field.key)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("%s must be a positive number", field.label)
+		}
+		if field.max > 0 && n > field.max {
+			return nil, fmt.Errorf("%s cannot exceed %d", field.label, field.max)
+		}
+		*field.dest = n
+	}
+	return o, nil
+}
+
+func (s *browserWorkspace) prepareJob(j *browserJob, r *http.Request) (*workspaceTask, error) {
 	value := r.FormValue
 	contacts := filepath.Join(j.dir, "contacts.input")
 	switch j.Kind {
 	case "Discovery":
-		args := []string{"--out-dir", j.dir, "--out", "leads", "--format", "all"}
-		niche, sites, names := strings.TrimSpace(value("niche")), strings.TrimSpace(value("sites")), strings.TrimSpace(value("names"))
-		if niche == "" && sites == "" && names == "" && value("domain") == "" {
-			return nil, fmt.Errorf("Enter a niche, website, name, or domain")
-		}
-		for _, raw := range strings.FieldsFunc(sites, func(r rune) bool { return r == '\n' || r == ',' }) {
-			seed, err := normalizeSeed(strings.TrimSpace(raw))
-			if err != nil || (seed.Scheme != "http" && seed.Scheme != "https") {
-				return nil, fmt.Errorf("Enter valid HTTP or HTTPS websites")
-			}
-			args = append(args, "--url="+seed.String())
-		}
-		for _, pair := range [][2]string{{"niche", "niche"}, {"location", "location"}, {"domain", "domain"}, {"names", "name"}, {"target", "target"}, {"duration", "duration"}, {"pages", "max-pages"}, {"pitch", "pitch"}, {"steps", "steps"}} {
-			if v := value(pair[0]); v != "" {
-				args = append(args, "--"+pair[1]+"="+strings.ReplaceAll(v, "\n", ","))
-			}
-		}
-		if value("mode") == "buyers" {
-			args = append(args, "--buyers")
-		}
-		switch value("ai") {
-		case "agent":
-			args = append(args, "--agent")
-		case "off":
-			args = append(args, "--no-ai")
-		}
-		for _, flag := range []string{"verify", "include-role", "no-smtp", "respect-robots"} {
-			if value(flag) == "on" {
-				args = append(args, "--"+flag)
-			}
-		}
-		if err := validateRunOptions(parseArgs(args)); err != nil {
+		o, err := discoveryOptions(r, j.dir)
+		if err != nil {
 			return nil, err
 		}
-		return args, nil
+		return &workspaceTask{Discovery: o}, nil
 	case "Verification":
 		if err := s.contactInput(r, contacts); err != nil {
 			return nil, err
 		}
-		args := []string{"verify", "--file", contacts, "--out", filepath.Join(j.dir, "checked")}
-		if value("smtp") == "on" {
-			args = append(args, "--smtp")
-		}
-		if v := value("duration"); v != "" {
-			if d, e := time.ParseDuration(v); e != nil || d <= 0 {
+		v := &verificationTask{File: contacts, Out: filepath.Join(j.dir, "checked"), SMTP: value("smtp") == "on"}
+		if raw := value("duration"); raw != "" {
+			d, err := time.ParseDuration(raw)
+			if err != nil || d <= 0 {
 				return nil, fmt.Errorf("Use a time budget such as 10m")
 			}
-			args = append(args, "--duration", v)
+			v.Duration = d
 		}
-		return args, nil
+		return &workspaceTask{Verification: v}, nil
 	case "Diagnostics":
-		return []string{"doctor"}, nil
+		return &workspaceTask{Diagnostics: true}, nil
 	case "Preview":
 		if err := s.contactInput(r, contacts); err != nil {
 			return nil, err
@@ -439,7 +464,7 @@ func (l browserLog) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func (s *browserWorkspace) launchCommand(j *browserJob, args []string) {
+func (s *browserWorkspace) launchWorker(j *browserJob, task *workspaceTask) {
 	ctx, cancel := context.WithCancel(runContext)
 	j.cancel = cancel
 	s.workers.Add(1)
@@ -448,8 +473,14 @@ func (s *browserWorkspace) launchCommand(j *browserJob, args []string) {
 		defer cancel()
 		path, err := os.Executable()
 		if err == nil {
-			cmd := exec.CommandContext(ctx, path, args...)
-			cmd.Env = append(os.Environ(), "NO_COLOR=1", "LEADFORGE_NO_ANIMATION=1")
+			var input bytes.Buffer
+			if err := json.NewEncoder(&input).Encode(task); err != nil {
+				s.finishJob(j, ctx, err)
+				return
+			}
+			cmd := exec.CommandContext(ctx, path)
+			cmd.Stdin = &input
+			cmd.Env = append(os.Environ(), "LEADFORGE_INTERNAL_WORKER=1")
 			cmd.Stdout, cmd.Stderr = browserLog{s, j}, browserLog{s, j}
 			cmd.Cancel = func() error {
 				if err := cmd.Process.Signal(os.Interrupt); err != nil {
@@ -591,7 +622,7 @@ func (s *browserWorkspace) saveSettings(w http.ResponseWriter, r *http.Request) 
 		}
 		cfg.AI = &data.AI
 	case "sender":
-		if err := validateSenderConfig(data.Sender, false); err != nil {
+		if err := validateSenderConfig(data.Sender); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}

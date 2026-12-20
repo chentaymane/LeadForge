@@ -141,9 +141,9 @@ func deliverPrepared(ctx context.Context, messages []RenderedMail, path string, 
 			return summary, fmt.Errorf("delivery attempted but log update failed; reconcile this recipient before retrying: %w", err)
 		}
 		history[r.ID] = entry.Status
-		logf("  %s  %s\n", entry.Status, terminalText(r.To))
+		logf("  %s  %s\n", entry.Status, logText(r.To))
 		if entry.Error != "" {
-			logf("    %s\n", terminalText(entry.Error))
+			logf("    %s\n", logText(entry.Error))
 		}
 		// Stop on errors instead of continuing a potentially broken campaign or
 		// automatically retrying a message with an uncertain DATA acknowledgement.

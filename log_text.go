@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-func terminalText(s string) string {
+func logText(s string) string {
 	var out strings.Builder
 	for i := 0; i < len(s); {
 		if s[i] == 27 {

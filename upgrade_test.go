@@ -68,7 +68,14 @@ func TestReadEmailList(t *testing.T) {
 }
 func TestVerifyCommandExportsInvalidEntries(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "checked")
-	raw, err := runCLI(t, nil, "verify", "--email", "bad-address", "--out", out, "--json")
+	input := out + ".txt"
+	if err := os.WriteFile(input, []byte("bad-address"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyList(verificationTask{File: input, Out: out}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(out + ".json")
 	if err != nil {
 		t.Fatalf("verify: %v %s", err, raw)
 	}
@@ -147,13 +154,6 @@ func TestInlineEmailMarkupDoesNotInventSuffixAddresses(t *testing.T) {
 	emails := extractEmailsFromHTML(`<p>jane.<span>doe@business.com</span></p><p>Contact</p><p>alice@books.com</p>`)
 	if len(emails) != 2 || !containsString(emails, "jane.doe@business.com") || !containsString(emails, "alice@books.com") {
 		t.Fatalf("bad inline extraction: %v", emails)
-	}
-}
-
-func TestAbsoluteInputPath(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "urls.txt")
-	if got := resolveInputPath("/unrelated", path); got != path {
-		t.Fatalf("absolute file path changed to %s", got)
 	}
 }
 
@@ -243,8 +243,8 @@ func TestVerificationCSVDoesNotExecuteFormula(t *testing.T) {
 	}
 }
 
-func TestTerminalSanitization(t *testing.T) {
-	if got := terminalText("hello\x1b[2Jworld\x1b]52;c;secret\a!\r\n"); got != "helloworld!" {
+func TestLogSanitization(t *testing.T) {
+	if got := logText("hello\x1b[2Jworld\x1b]52;c;secret\a!\r\n"); got != "helloworld!" {
 		t.Fatalf("control injection: %q", got)
 	}
 }

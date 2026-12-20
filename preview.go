@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -15,11 +14,8 @@ import (
 type sendOptions struct {
 	File            string
 	Subject         string
-	SubjectFile     string
 	Template        string
 	HTML            string
-	From            string
-	ReplyTo         string
 	Out             string
 	Suppress        string
 	TestTo          string
@@ -27,9 +23,7 @@ type sendOptions struct {
 	Delay           time.Duration
 	Timeout         time.Duration
 	AllowUnverified bool
-	RetryFailed     bool
 	HistoryPath     string
-	Send            bool
 }
 
 type skippedContact struct {
@@ -67,10 +61,7 @@ func prepareSendPlan(o sendOptions, cfg SenderConfig) (sendPlan, error) {
 		return plan, fmt.Errorf("output basename cannot be empty")
 	}
 	if o.File == "" || o.Template == "" {
-		return plan, fmt.Errorf("provide --file and --template")
-	}
-	if o.Subject != "" && o.SubjectFile != "" {
-		return plan, fmt.Errorf("choose --subject or --subject-file")
+		return plan, fmt.Errorf("Choose a contact list and enter a message template.")
 	}
 	if o.Limit < 1 || o.Limit > 10000 {
 		return plan, fmt.Errorf("limit must be between 1 and 10000")
@@ -81,7 +72,7 @@ func prepareSendPlan(o sendOptions, cfg SenderConfig) (sendPlan, error) {
 	if o.Timeout < time.Second || o.Timeout > 2*time.Minute {
 		return plan, fmt.Errorf("timeout must be between 1s and 2m")
 	}
-	if err := validateSenderConfig(cfg, false); err != nil {
+	if err := validateSenderConfig(cfg); err != nil {
 		return plan, err
 	}
 	contacts, err := readContactFile(o.File)
@@ -89,13 +80,6 @@ func prepareSendPlan(o sendOptions, cfg SenderConfig) (sendPlan, error) {
 		return plan, err
 	}
 	subject := o.Subject
-	if o.SubjectFile != "" {
-		b, err := readTemplateFile(o.SubjectFile)
-		if err != nil {
-			return plan, err
-		}
-		subject = strings.TrimSpace(b)
-	}
 	plain, err := readTemplateFile(o.Template)
 	if err != nil {
 		return plan, err
@@ -148,7 +132,7 @@ func prepareSendPlan(o sendOptions, cfg SenderConfig) (sendPlan, error) {
 		if _, err := composeMail(rendered); err != nil {
 			return plan, fmt.Errorf("message for %s: %w", c.Email, err)
 		}
-		if alreadyAttempted(history[rendered.ID], o.RetryFailed) {
+		if alreadyAttempted(history[rendered.ID], false) {
 			plan.Skipped = append(plan.Skipped, skippedContact{c.Email, "already attempted; consult send log"})
 			continue
 		}
@@ -179,7 +163,7 @@ func readTemplateFile(path string) (string, error) {
 
 func writeSendPreview(o sendOptions, plan sendPlan) error {
 	path := o.Out + ".preview.json"
-	for _, input := range []string{o.File, o.SubjectFile, o.Template, o.HTML, o.Suppress} {
+	for _, input := range []string{o.File, o.Template, o.HTML, o.Suppress} {
 		if input != "" && (sameFilePath(input, path) || sameFilePath(input, o.Out+".sendlog.jsonl")) {
 			return fmt.Errorf("output would overwrite an input file")
 		}
@@ -208,106 +192,4 @@ func writeSendPreview(o sendOptions, plan sendPlan) error {
 		}
 	}
 	return nil
-}
-
-func sendUsage(fs *flag.FlagSet) {
-	fmt.Fprintln(os.Stderr, "LeadForge send — preview and send personalized email templates")
-	fmt.Fprintln(os.Stderr, "  leadforge send setup                    Configure your SMTP account")
-	fmt.Fprintln(os.Stderr, "  leadforge send init                     Create editable templates")
-	fmt.Fprintln(os.Stderr, "  leadforge send --file verified.ready.csv --subject-file templates/subject.txt --template templates/message.txt")
-	fmt.Fprintln(os.Stderr, "  Add --send to transmit, or --test-to your@email.com --send for one test.")
-	fmt.Fprintln(os.Stderr, "  Templates use {{.person_name}}, {{.business_name}}, {{.email}}, {{.sender_name}}.")
-	fs.PrintDefaults()
-}
-
-func runSendCommand(args []string) error {
-	if len(args) > 0 && args[0] == "setup" {
-		return runSenderSetup(args[1:], nil)
-	}
-	if len(args) > 0 && args[0] == "init" {
-		return initMailTemplates(args[1:])
-	}
-	fs := flag.NewFlagSet("send", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	var o sendOptions
-	fs.StringVar(&o.File, "file", "", "contacts TXT, CSV, TSV or JSON")
-	fs.StringVar(&o.Subject, "subject", "", "subject template text")
-	fs.StringVar(&o.SubjectFile, "subject-file", "", "subject template file")
-	fs.StringVar(&o.Template, "template", "", "plain-text message template file")
-	fs.StringVar(&o.HTML, "html-template", "", "optional HTML alternative template")
-	fs.StringVar(&o.From, "from", "", "sender address override, optionally Name <email>")
-	fs.StringVar(&o.ReplyTo, "reply-to", "", "reply-to address override")
-	fs.StringVar(&o.Out, "out", "campaign", "output basename for previews and persistent send log")
-	fs.StringVar(&o.Suppress, "suppress", "", "file of addresses that must not be sent to")
-	fs.StringVar(&o.TestTo, "test-to", "", "send one personalized test to this inbox only")
-	fs.IntVar(&o.Limit, "limit", 50, "maximum messages in this run")
-	fs.DurationVar(&o.Delay, "delay", 2*time.Second, "delay between messages (minimum 1s)")
-	fs.DurationVar(&o.Timeout, "timeout", 20*time.Second, "SMTP operation timeout")
-	fs.BoolVar(&o.AllowUnverified, "allow-unverified", false, "explicitly allow unknown/catch-all/unchecked contacts; invalid addresses remain blocked")
-	fs.BoolVar(&o.RetryFailed, "retry-failed", false, "retry logged failures known to have occurred before sending message content")
-	fs.BoolVar(&o.Send, "send", false, "actually send messages; default writes previews only")
-	fs.Usage = func() { sendUsage(fs) }
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments; use --file, --subject-file and --template")
-	}
-	cfg, err := resolveSenderConfig()
-	if err != nil {
-		return err
-	}
-	if o.From != "" {
-		cfg.From = o.From
-	}
-	if o.ReplyTo != "" {
-		cfg.ReplyTo = o.ReplyTo
-	}
-	plan, err := prepareSendPlan(o, cfg)
-	if err != nil {
-		return err
-	}
-	history, err := readSendHistory(firstNonEmpty(o.HistoryPath, o.Out+".sendlog.jsonl"))
-	if err != nil {
-		return err
-	}
-	pending := plan.Messages[:0]
-	for _, r := range plan.Messages {
-		if alreadyAttempted(history[r.ID], o.RetryFailed) {
-			plan.Skipped = append(plan.Skipped, skippedContact{r.To, "already attempted; consult send log"})
-			continue
-		}
-		pending = append(pending, r)
-	}
-	plan.Messages = pending
-	if err := writeSendPreview(o, plan); err != nil {
-		return err
-	}
-	fmt.Printf("\nPreview: %d message(s), %d skipped. From: %s\n", len(plan.Messages), len(plan.Skipped), terminalText(cfg.From))
-	fmt.Printf("Wrote %s.preview.json and EML previews in %s.preview/\n", o.Out, o.Out)
-	if len(plan.Messages) > 0 {
-		r := plan.Messages[0]
-		fmt.Printf("\nTo: %s\nSubject: %s\n\n%s\n", terminalText(r.To), terminalText(r.Subject), terminalText(r.Text))
-	}
-	if !o.Send {
-		fmt.Println("Preview only. Add --send to transmit, or --test-to your address --send for one test.")
-		return nil
-	}
-	if len(plan.Messages) == 0 {
-		return fmt.Errorf("no eligible unsent contacts; inspect the preview's skipped reasons")
-	}
-	if err := validateSenderConfig(cfg, true); err != nil {
-		return err
-	}
-	deliver, err := newSMTPDelivery(cfg, o.Timeout, nil)
-	if err != nil {
-		return err
-	}
-	summary, err := deliverPrepared(runContext, plan.Messages, o.Out+".sendlog.jsonl", o.Delay, o.RetryFailed, deliver, func(format string, args ...any) { fmt.Printf(format, args...) })
-	fmt.Printf("\nSMTP accepted: %d · failed: %d · uncertain: %d · already attempted: %d\n", summary.Accepted, summary.Failed, summary.Unknown, summary.Skipped)
-	if summary.Cancelled {
-		fmt.Println("Sending stopped. The send log preserves attempted recipients.")
-	}
-	fmt.Println("SMTP acceptance does not guarantee delivery or inbox placement.")
-	return err
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 8.0.0
+
+- Make the browser the only workspace. Launch with `leadforge` and use Settings for AI and SMTP configuration.
+- Remove terminal workflows and command-line jobs. Discovery, verification and diagnostics run in isolated workers with private input.
+- Use the same LeadForge logo in the app, browser tab and README.
+
+## 7.1.0
+
+- Add search modes, named runs, target progress, contact filtering and pagination.
+- Keep email previews stable during live updates and pass lists between tools.
+
 ## 7.0.0
 
 - Replace the interactive terminal menu with a dark, responsive local browser workspace.

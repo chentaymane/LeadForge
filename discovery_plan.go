@@ -202,7 +202,7 @@ func (p *discoveryPlanner) nextBatch(remaining int) campaignBatch {
 	indices := make([]int, len(queries))
 	for i, q := range queries {
 		indices[i] = i
-		p.logf("  %s %s\n", dim("query:"), q)
+		p.logf("  %s %s\n", "query:", q)
 	}
 	timeout := time.Duration(p.o.TimeoutSec * float64(time.Second))
 	searchLimit := maxInt(10, minInt(30, p.o.Limit))
@@ -225,7 +225,7 @@ func (p *discoveryPlanner) nextBatch(remaining int) campaignBatch {
 	if !isCancelled() && (p.lastOSM.IsZero() || time.Since(p.lastOSM) >= 5*time.Minute) {
 		p.lastOSM = time.Now()
 		if results := p.osm(p.o.Niche, p.o.Location, timeout); len(results) > 0 {
-			p.logf("  %s %d candidate(s) from OpenStreetMap\n", dim("OSM:"), len(results))
+			p.logf("  %s %d candidate(s) from OpenStreetMap\n", "OSM:", len(results))
 			merged = append(merged, results...)
 		}
 	}
@@ -234,7 +234,7 @@ func (p *discoveryPlanner) nextBatch(remaining int) campaignBatch {
 	batch.Seeds = append(batch.Seeds, queued.Seeds...)
 	batch.Snippets = append(batch.Snippets, queued.Snippets...)
 	if len(batch.Seeds) == 0 {
-		p.logf("  %s\n", yellow("No new business sites in this round."))
+		p.logf("  %s\n", "No new business sites in this round.")
 	}
 	return batch
 }

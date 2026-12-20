@@ -52,15 +52,19 @@ func TestVerificationRetainsFieldsAndWritesReadyFile(t *testing.T) {
 	input := filepath.Join(dir, "contacts.csv")
 	base := filepath.Join(dir, "nested", "checked")
 	os.WriteFile(input, []byte("email,person_name,business_name\nbad-address,Jane Doe,Book shop\n"), 0600)
-	output, err := runCLI(t, nil, "verify", "--file", input, "--out", base, "--json")
+	output, err := runTestWorker(t, workspaceTask{Verification: &verificationTask{File: input, Out: base}})
 	if err != nil {
 		t.Fatalf("verify: %v %s", err, output)
+	}
+	report, err := os.ReadFile(base + ".json")
+	if err != nil {
+		t.Fatal(err)
 	}
 	var payload struct {
 		Leads    []map[string]any
 		Complete bool
 	}
-	if err := json.Unmarshal([]byte(output), &payload); err != nil {
+	if err := json.Unmarshal(report, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if !payload.Complete || payload.Leads[0]["person_name"] != "Jane Doe" || payload.Leads[0]["status"] != "invalid" {
@@ -73,7 +77,7 @@ func TestVerificationRetainsFieldsAndWritesReadyFile(t *testing.T) {
 	if strings.Contains(string(ready), "bad-address") {
 		t.Fatal("invalid row made it into ready file")
 	}
-	if _, err := runCLI(t, nil, "verify", "--file", input, "--out", strings.TrimSuffix(input, ".csv")); err == nil {
+	if err := verifyList(verificationTask{File: input, Out: strings.TrimSuffix(input, ".csv")}); err == nil {
 		t.Fatal("allowed verification output to overwrite input")
 	}
 }
@@ -85,7 +89,11 @@ func TestVerificationCancellationKeepsUncheckedRows(t *testing.T) {
 	runContext = ctx
 	defer func() { runContext = old }()
 	base := filepath.Join(t.TempDir(), "partial")
-	if err := runVerifyCommand([]string{"--email", "jane@bookshop.test,joe@bookshop.test", "--out", base}); err != nil {
+	input := base + ".txt"
+	if err := os.WriteFile(input, []byte("jane@bookshop.test\njoe@bookshop.test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyList(verificationTask{File: input, Out: base}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(base + ".json")
@@ -159,12 +167,12 @@ func TestSenderPreviewNoSMTPAndTestRecipientIsolation(t *testing.T) {
 		t.Fatalf("wrong To header: %v %v", to, err)
 	}
 	// Missing SMTP password and an unreachable host must not prevent preview.
-	env := []string{"LEADFORGE_CONFIG_DIR=" + t.TempDir(), "LEADFORGE_SMTP_HOST=smtp.invalid", "LEADFORGE_SMTP_USERNAME=fixture", "LEADFORGE_SMTP_PASSWORD="}
-	output, err := runCLI(t, env, "send", "--file", o.File, "--subject", "Hello {{.person_name}}", "--template", o.Template, "--from", cfg.From, "--out", o.Out+"-cli")
-	if err != nil || !strings.Contains(output, "Preview only") {
-		t.Fatalf("preview touched delivery: %v %s", err, output)
+	cfg.Username = "fixture"
+	t.Setenv("LEADFORGE_SMTP_PASSWORD", "")
+	if _, err := prepareSendPlan(o, cfg); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(o.Out + "-cli.sendlog.jsonl"); !os.IsNotExist(err) {
+	if _, err := os.Stat(o.Out + ".sendlog.jsonl"); !os.IsNotExist(err) {
 		t.Fatal("preview created a send log")
 	}
 }
@@ -406,8 +414,9 @@ func TestSMTPSetupPreservesAIAndDoesNotSavePassword(t *testing.T) {
 	if err := saveConfig(Config{AI: &AISaved{Provider: "custom", Key: "fixture-ai-key", Model: "fixture"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := runSenderSetup([]string{"--host", "smtp.sender.test", "--from", "Publisher <publisher@sender.test>", "--username", "publisher@sender.test", "--tls", "implicit"}, nil); err != nil {
-		t.Fatal(err)
+	settings := testSettings(t, `{"kind":"sender","password":"fixture-password-not-for-config","sender":{"host":"smtp.sender.test","port":465,"from":"Publisher <publisher@sender.test>","username":"publisher@sender.test","tls":"implicit"}}`)
+	if strings.Contains(settings, "fixture-password-not-for-config") {
+		t.Fatal("settings leaked password")
 	}
 	cfg := loadConfig()
 	if cfg.AI == nil || cfg.AI.Key != "fixture-ai-key" || cfg.Sender == nil || cfg.Sender.Port != 465 {

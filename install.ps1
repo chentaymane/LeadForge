@@ -90,9 +90,9 @@ try {
             [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
             Write-Host "Added $InstallDir to your user PATH."
         }
-        Write-Host "Open a new terminal, then run from any folder: leadforge --version"
+        Write-Host "Open a new terminal, then run from any folder: leadforge"
     } else {
-        Write-Host "Run: $Target --version"
+        Write-Host "Run: $Target"
     }
 } finally {
     $env:GOBIN = $PreviousGoBin
