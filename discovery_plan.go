@@ -112,11 +112,42 @@ func (p *discoveryPlanner) nextQuery() string {
 	return strings.TrimSpace(q)
 }
 
-func (p *discoveryPlanner) addResults(results []SearchResult) {
-	if p.o.Buyers {
-		sort.SliceStable(results, func(i, j int) bool { return buyerResultScore(results[i]) > buyerResultScore(results[j]) })
+func siteRelevanceScore(r SearchResult, terms []string, buyers bool) int {
+	score := 0
+	text := strings.ToLower(r.Title + " " + r.Snippet)
+	for _, term := range terms {
+		for _, variant := range termVariants(term) {
+			if strings.Contains(text, variant) {
+				score += 3
+			}
+		}
 	}
+	for _, kw := range []string{"contact", "team", "about", "staff", "email"} {
+		if strings.Contains(text, kw) {
+			score += 2
+		}
+	}
+	for _, kw := range []string{"owner", "founder", "manager", "director"} {
+		if strings.Contains(text, kw) {
+			score += 4
+		}
+	}
+	if strings.Contains(text, "@") {
+		score += 5
+	}
+	if buyers {
+		score += buyerResultScore(r)
+	}
+	return score
+}
+
+func (p *discoveryPlanner) addResults(results []SearchResult) {
 	terms := meaningfulTerms(p.o.Niche)
+	type scored struct {
+		result SearchResult
+		score  int
+	}
+	var candidates []scored
 	for _, r := range results {
 		if !p.o.IncludeDirectories && isNonBusinessResult(r) {
 			continue
@@ -133,8 +164,16 @@ func (p *discoveryPlanner) addResults(results []SearchResult) {
 		if h == "" || p.queued[h] || p.attempted[h] {
 			continue
 		}
+		candidates = append(candidates, scored{result: r, score: siteRelevanceScore(r, terms, p.o.Buyers)})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].score > candidates[j].score })
+	for _, c := range candidates {
+		h := hostKey(c.result.URL)
+		if p.queued[h] {
+			continue
+		}
 		p.queued[h] = true
-		p.pending = append(p.pending, r)
+		p.pending = append(p.pending, c.result)
 	}
 }
 

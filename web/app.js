@@ -134,7 +134,9 @@ function renderActivity() {
     jobs.forEach((job) => {
       const button = element("button",job.Title || job.Kind,"secondary");
       button.classList.toggle("selected",job.ID===selected);
-      button.append(element("small",job.Kind + " · " + job.Status),element("small",runTime(job)));
+      const info = element("small");
+      info.append(document.createTextNode(job.Kind + " · "), statusPill(job.Status));
+      button.append(info, element("small",runTime(job)));
       button.onclick = () => {selected=job.ID;renderActivity();};
       list.append(button);
     });
@@ -200,18 +202,69 @@ function renderActivity() {
 
 async function updateProgress(job,container) {
   try {
-    const {run} = await (await request(fileURL(job,"leads.progress.json"))).json();
+    const data = await (await request(fileURL(job,"leads.progress.json"))).json();
+    const run = data.run;
     if (container.dataset.revision !== job.Checkpoint) return;
     const reason = {target_reached:"Target reached",time_limit:"Time limit reached",cancelled:"Stopped",sources_exhausted:"Sources exhausted",completed:"Finished",running:"Searching"};
-    if (!run.target) {container.textContent = run.matched_emails+" matching emails";return;}
-    const bar = element("progress");
-    bar.max = run.target;
-    bar.value = run.matched_emails;
-    bar.setAttribute("aria-label","Matching emails");
-    container.replaceChildren(element("p",run.matched_emails+" / "+run.target+" matching emails · "+(reason[run.stop_reason] || job.Status)),bar);
+    const statusLabel = reason[run.stop_reason] || job.Status;
+    const isActive = job.Status === "Running";
+
+    const dash = element("div",null,"live-dash");
+    const stats = [
+      {label:"Emails found", value:run.matched_emails, highlight:true},
+      {label:"Target", value:run.target || "—"},
+      {label:"Sites crawled", value:run.sites_attempted || data.stats?.businesses || 0},
+      {label:"Rounds", value:run.rounds || 0}
+    ];
+    for (const s of stats) {
+      const card = element("div",null,"stat" + (s.highlight && isActive ? " active" : ""));
+      const val = element("strong", typeof s.value === "number" ? s.value.toLocaleString() : s.value);
+      card.append(val, element("small", s.label));
+      dash.append(card);
+    }
+    const info = element("p",null);
+    if (run.target) {
+      const pct = Math.min(100, Math.round((run.matched_emails / run.target) * 100));
+      info.textContent = run.matched_emails + " / " + run.target + " matching emails (" + pct + "%) · " + statusLabel;
+    } else {
+      info.textContent = run.matched_emails + " matching emails · " + statusLabel;
+    }
+    const barWrap = element("div",null,"progress-bar");
+    const fill = element("div",null,"fill" + (isActive ? " pulse" : ""));
+    if (run.target) {
+      fill.style.width = Math.min(100, (run.matched_emails / run.target) * 100) + "%";
+    } else {
+      fill.style.width = run.matched_emails > 0 ? "100%" : "0%";
+    }
+    barWrap.append(fill);
+    container.replaceChildren(dash, info, barWrap);
   } catch {
     if (container.dataset.revision === job.Checkpoint) delete container.dataset.revision;
   }
+}
+
+function scoreBadge(score) {
+  const badge = element("span",score != null ? score : "—","badge");
+  if (score >= 70) badge.classList.add("badge-high");
+  else if (score >= 40) badge.classList.add("badge-mid");
+  else if (score > 0) badge.classList.add("badge-low");
+  else badge.classList.add("badge-unknown");
+  if (score >= 70) badge.setAttribute("data-tooltip","High quality lead");
+  else if (score >= 40) badge.setAttribute("data-tooltip","Medium quality lead");
+  else if (score > 0) badge.setAttribute("data-tooltip","Low quality — verify before outreach");
+  return badge;
+}
+
+function statusPill(text) {
+  const pill = element("span",null,"status-pill");
+  const key = (text || "").toLowerCase().replace(/[^a-z]/g,"");
+  if (key.includes("valid") || key.includes("complete")) pill.classList.add("complete");
+  else if (key.includes("invalid") || key.includes("fail")) pill.classList.add("failed");
+  else if (key.includes("running") || key.includes("search")) pill.classList.add("running");
+  else if (key.includes("stop")) pill.classList.add("stopped");
+  else if (key.includes("queue")) pill.classList.add("queued");
+  pill.textContent = text || "Unchecked";
+  return pill;
 }
 
 function contactTable(rows,container,combined=false) {
@@ -245,7 +298,7 @@ function contactTable(rows,container,combined=false) {
   if (combined) actions.append(verify);
   const table = element("table",null,"results-table");
   const head = table.createTHead().insertRow();
-  for (const label of ["Email","Name / business","Status"]) head.append(element("th",label));
+  for (const label of ["Score","Email","Name / business","Status"]) head.append(element("th",label));
   if (combined) {
     table.classList.add("merged");
     head.append(element("th","Found in"));
@@ -266,7 +319,12 @@ function contactTable(rows,container,combined=false) {
     tbody.replaceChildren();
     for (const row of matches.slice(start,start+size)) {
       const tr = tbody.insertRow();
-      for (const value of [row.email,row.person_name || row.name || row.business_name || row.company,status(row)]) tr.insertCell().textContent = value || "—";
+      const scoreCell = tr.insertCell();
+      scoreCell.append(scoreBadge(row.score));
+      tr.insertCell().textContent = row.email || "—";
+      tr.insertCell().textContent = row.person_name || row.name || row.business_name || row.company || "—";
+      const statusCell = tr.insertCell();
+      statusCell.append(statusPill(status(row)));
       if (combined) {
         const sources = tr.insertCell();
         if (row.occurrences > 1) {
@@ -558,6 +616,21 @@ discover.onreset = () => {
   requestAnimationFrame(updateMode);
 };
 updateMode();
+
+// Keyboard shortcuts
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+  const key = (e.ctrlKey || e.metaKey ? "mod+" : "") + e.key.toLowerCase();
+  const shortcuts = {
+    "1": "discovery", "2": "results", "3": "verification", "4": "sender", "5": "activity", "6": "settings",
+    "mod+e": () => { const btn = document.querySelector(".exports button"); if (btn && !btn.disabled) btn.click(); },
+    "mod+r": () => { const btn = $("#reload"); if (btn && !btn.disabled) btn.click(); },
+    "/": () => { const input = document.querySelector('[data-view]:not([hidden]) input[type=search]'); if (input) { e.preventDefault(); input.focus(); } },
+  };
+  const action = shortcuts[key];
+  if (typeof action === "string") { e.preventDefault(); location.hash = action; }
+  else if (typeof action === "function") { action(); }
+});
 
 route();
 loadSettings().catch((error) => notify(error.message,true));

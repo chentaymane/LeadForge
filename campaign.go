@@ -191,12 +191,17 @@ func executeCampaign(ctx context.Context, o *Options, h campaignHooks) campaignR
 		if ctx.Err() != nil {
 			continue
 		}
-		// Empty rounds back off instead of burning API calls or hammering engines.
-		// A successful round immediately consumes the next queued group of sites.
+		// Empty rounds back off exponentially instead of burning API calls.
+		// After too many consecutive empty rounds, stop early.
 		if count == before && len(part.Seeds) == 0 && !batch.Agent {
 			idle++
-			delay := time.Duration(minInt(idle, 6)) * 5 * time.Second
-			h.Log("  %s\n", fmt.Sprintf("No new matching emails; trying other sources after %s (Ctrl+C saves and stops).", delay))
+			if idle >= 8 {
+				result.StopReason = "sources_exhausted"
+				h.Log("  %s\n", "Stopping: 8 consecutive rounds with no new emails.")
+				break
+			}
+			delay := time.Duration(1<<minInt(idle, 5)) * 3 * time.Second
+			h.Log("  %s\n", fmt.Sprintf("No new matching emails; trying other sources after %s (Ctrl+C saves and stops). Round %d/8 idle.", delay, idle))
 			if !h.Wait(delay) {
 				continue
 			}

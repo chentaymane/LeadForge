@@ -94,6 +94,65 @@ a[href="#settings"]:not([data-page]) { color:var(--accent) }
  .panel { padding-block:18px }
 }
 
+/* Score badges */
+.badge { display:inline-flex; align-items:center; justify-content:center; min-width:28px; height:22px; padding:0 6px; border-radius:11px; font:700 11px/1 ui-monospace,monospace; letter-spacing:.02em }
+.badge-high { background:#2a4420; color:#b9f672 }
+.badge-mid { background:#3a3820; color:#e8d44d }
+.badge-low { background:#3a2520; color:#f0845a }
+.badge-unknown { background:#2a2a30; color:#a4abb7 }
+
+/* Live dashboard */
+.live-dash { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:16px 0; animation:fadeIn .3s ease }
+.live-dash .stat { padding:12px 14px; border:1px solid var(--line); background:var(--input); border-radius:10px; text-align:center; transition:border-color .3s }
+.live-dash .stat.active { border-color:#435731 }
+.live-dash .stat strong { display:block; font-size:22px; letter-spacing:-.03em; color:var(--text) }
+.live-dash .stat small { font-size:11px; color:var(--muted) }
+.live-dash .stat .delta { font-size:10px; color:var(--accent); margin-left:4px }
+
+/* Animated progress bar */
+.progress-bar { width:100%; height:6px; background:var(--input); border-radius:3px; overflow:hidden; margin:8px 0 }
+.progress-bar .fill { height:100%; background:linear-gradient(90deg,#6aad2a,#b9f672); border-radius:3px; transition:width .6s cubic-bezier(.4,0,.2,1) }
+.progress-bar .fill.pulse { animation:progressPulse 1.5s ease-in-out infinite }
+
+@keyframes fadeIn { from { opacity:0; transform:translateY(4px) } to { opacity:1; transform:none } }
+@keyframes progressPulse { 0%,100% { opacity:1 } 50% { opacity:.7 } }
+
+/* Status pills */
+.status-pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:600 }
+.status-pill.running { background:#253422; color:#b9f672 }
+.status-pill.running .dot { animation:blink 1.2s ease-in-out infinite }
+.status-pill.complete { background:#1a2a1a; color:#7ecf7e }
+.status-pill.failed { background:#2a1a1a; color:#cf7e7e }
+.status-pill.stopped { background:#2a2a1a; color:#cfb57e }
+.status-pill.queued { background:#1a1a2a; color:#7e9ecf }
+@keyframes blink { 0%,100%{opacity:1}50%{opacity:.3} }
+
+/* Quick action bar */
+.quick-actions { display:flex; gap:8px; margin:12px 0; flex-wrap:wrap }
+.quick-actions button { font-size:12px; padding:6px 12px; min-height:30px; border-radius:6px }
+.quick-actions .kbd { display:inline-block; padding:1px 5px; background:#2a2a30; border:1px solid var(--line); border-radius:4px; font:11px/1.4 ui-monospace,monospace; color:var(--muted); margin-left:6px }
+
+/* Expandable lead card */
+.lead-card { border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:8px; background:var(--input); transition:border-color .2s }
+.lead-card:hover { border-color:#59606b }
+.lead-card .lead-header { display:flex; align-items:center; gap:10px; cursor:pointer }
+.lead-card .lead-email { font-weight:600; flex:1 }
+.lead-card .lead-meta { display:grid; grid-template-columns:1fr 1fr; gap:6px 16px; padding-top:10px; margin-top:10px; border-top:1px solid var(--line); font-size:12px; color:var(--muted) }
+.lead-card .lead-meta strong { color:var(--text); font-weight:550 }
+
+/* Tooltip */
+kbd { display:inline-block; padding:1px 5px; background:#2a2a30; border:1px solid var(--line); border-radius:4px; font:11px/1.4 ui-monospace,monospace; color:var(--muted) }
+
+[data-tooltip] { position:relative }
+[data-tooltip]:hover::after { content:attr(data-tooltip); position:absolute; bottom:calc(100% + 6px); left:50%; transform:translateX(-50%); background:#1a1a1f; border:1px solid var(--line); color:var(--text); padding:5px 9px; border-radius:6px; font-size:11px; white-space:nowrap; z-index:10; pointer-events:none; animation:fadeIn .15s ease }
+
+@media(max-width:760px) {
+ .live-dash { grid-template-columns:repeat(2,1fr) }
+}
+@media(max-width:475px) {
+ .live-dash { grid-template-columns:1fr }
+}
+
 #multi-toggle { margin-left:auto; min-height:26px }
 #start-label { margin:0 }
 #discover textarea[name=niche][rows="1"] { resize:none }
