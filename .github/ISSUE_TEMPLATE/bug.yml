@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a problem with setup, discovery, contact lists or email previews.
+body:
+  - type: markdown
+    attributes:
+      value: Use fictional contacts. Remove addresses, keys, passwords, session tokens and private paths. Report security issues privately as described in SECURITY.md.
+  - type: input
+    id: environment
+    attributes:
+      label: LeadForge version, operating system and browser
+      placeholder: 8.1.1, Ubuntu, Firefox
+    validations:
+      required: true
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Affected tool
+      options:
+        - Installation or startup
+        - Discovery
+        - Results or exports
+        - Verification
+        - Email sender
+        - Activity
+        - Settings or diagnostics
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Include the search mode or file format and the steps you took. Use docs/shops.csv when possible.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect and what happened instead?
+      description: Include the stop reason or a redacted error from Activity.
+    validations:
+      required: true

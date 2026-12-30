@@ -258,12 +258,12 @@ function scoreBadge(score) {
 function statusPill(text) {
   const pill = element("span",null,"status-pill");
   const key = (text || "").toLowerCase().replace(/[^a-z]/g,"");
-  if (key.includes("valid") || key.includes("complete")) pill.classList.add("complete");
+  if (["valid","domainvalid","complete"].includes(key)) pill.classList.add("complete");
   else if (key.includes("invalid") || key.includes("fail")) pill.classList.add("failed");
   else if (key.includes("running") || key.includes("search")) pill.classList.add("running");
   else if (key.includes("stop")) pill.classList.add("stopped");
   else if (key.includes("queue")) pill.classList.add("queued");
-  pill.textContent = text || "Unchecked";
+  pill.textContent = ({domainvalid:"Domain valid",catchall:"Catch-all",invalid:"Invalid",valid:"Valid",unknown:"Unknown"})[key] || text || "Unchecked";
   return pill;
 }
 
@@ -620,11 +620,12 @@ updateMode();
 // Keyboard shortcuts
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+  if (e.altKey || e.shiftKey || $("dialog[open]")) return;
   const key = (e.ctrlKey || e.metaKey ? "mod+" : "") + e.key.toLowerCase();
   const shortcuts = {
     "1": "discovery", "2": "results", "3": "verification", "4": "sender", "5": "activity", "6": "settings",
-    "mod+e": () => { const btn = document.querySelector(".exports button"); if (btn && !btn.disabled) btn.click(); },
-    "mod+r": () => { const btn = $("#reload"); if (btn && !btn.disabled) btn.click(); },
+    "mod+e": () => { const btn = document.querySelector("[data-view]:not([hidden]) .exports button"); if (btn && !btn.disabled) {e.preventDefault(); btn.click();} },
+    "mod+r": () => { const btn = $("[data-view]:not([hidden]) #reload"); if (btn && !btn.disabled) {e.preventDefault(); btn.click();} },
     "/": () => { const input = document.querySelector('[data-view]:not([hidden]) input[type=search]'); if (input) { e.preventDefault(); input.focus(); } },
   };
   const action = shortcuts[key];

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -70,5 +72,72 @@ func TestBrowserActivityMetadata(t *testing.T) {
 	}
 	if revision := read(); revision == "" || read() != revision {
 		t.Fatal("expected a stable checkpoint revision")
+	}
+}
+
+// Exercise the documented first run without an SMTP account or external requests.
+func TestQuickStartPreview(t *testing.T) {
+	t.Setenv("LEADFORGE_CONFIG_DIR", t.TempDir())
+	for _, name := range []string{"HOST", "USERNAME", "PASSWORD", "PORT", "TLS", "FROM", "REPLY_TO"} {
+		t.Setenv("LEADFORGE_SMTP_"+name, "")
+	}
+	workspace := newBrowserWorkspace(t.TempDir(), "localhost")
+	handler := workspace.handler()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for key, value := range map[string]string{"kind": "Preview", "from": "publisher@example.org", "subject": strings.TrimSpace(exampleMailSubject), "body": exampleMailText, "html": exampleMailHTML} {
+		if err := form.WriteField(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := form.CreateFormFile("contacts", "shops.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join("docs", "shops.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err = form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "http://localhost/api/jobs", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("X-LeadForge-Token", workspace.token)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != 200 {
+		t.Fatalf("preview: %s", res.Body.String())
+	}
+	var result struct{ ID string }
+	if err = json.Unmarshal(res.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	j := workspace.findJob(result.ID)
+	if j == nil || j.Status != "Ready" {
+		t.Fatal("preview is not ready")
+	}
+	if len(j.plan.Messages) != 2 || len(j.plan.Skipped) != 1 || j.plan.Skipped[0].Email != "hello@birchink.example" || !strings.Contains(j.plan.Skipped[0].Reason, "unsubscribed") {
+		t.Fatalf("unexpected preview: %+v", j.plan)
+	}
+	if !strings.Contains(j.plan.Messages[0].Text, "Mina") || !strings.Contains(j.plan.Messages[1].Subject, "Atlas Paper") {
+		t.Fatal("sample contacts were not personalized")
+	}
+	if _, err = os.Stat(filepath.Join(workspace.root, "delivery.jsonl")); !os.IsNotExist(err) {
+		t.Fatal("unexpected delivery log")
+	}
+}
+
+func TestDiagnosticsRejectUnavailableStorage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LEADFORGE_CONFIG_DIR", path)
+	if err := runDoctor(); err == nil {
+		t.Fatal("storage failure reported as healthy")
 	}
 }

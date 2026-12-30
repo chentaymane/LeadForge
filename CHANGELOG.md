@@ -1,5 +1,11 @@
 # Changelog
 
+## 8.1.1
+
+- Add a visual walkthrough, a sample CSV and an automated preview test for the quick start.
+- Correct the invalid email badge, give email addresses more room and keep export shortcuts on the visible tab.
+- Report failed storage and AI checks as failed runs in Activity.
+
 ## 8.1.0
 
 - Queue multiple searches, skip repeated queries, and cancel queued runs individually.

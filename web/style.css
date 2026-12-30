@@ -6,7 +6,7 @@
 @media(max-width:760px){.shell{display:block}.sidebar{position:static;height:auto;padding:12px 16px;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;align-items:center;flex-wrap:wrap;gap:6px 16px}.brand,.sidebar nav{margin:0}.brand small,.sidebar .nav-label,.local{display:none}.sidebar nav{display:flex;flex-wrap:wrap;gap:0}.sidebar nav a{font-size:12px;padding:7px}.sidebar nav a span{display:none}.top{height:48px}.content{padding-top:18px}.hero{padding:25px 20px}.panel{padding:17px}.activity{grid-template-columns:1fr}}
 @media(max-width:475px){.grid{grid-template-columns:1fr;gap:11px}.panel-title,.diagnostic{flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-.results-table{border-collapse:collapse;width:100%;margin:10px 0;font-size:12px;table-layout:fixed}.results-table th,.results-table td{text-align:left;padding:8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.results-table th{color:var(--muted);font-weight:600}.results-table th:first-child{width:42%}
+.results-table{border-collapse:collapse;width:100%;margin:10px 0;font-size:12px;table-layout:fixed}.results-table th,.results-table td{text-align:left;padding:8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.results-table th{color:var(--muted);font-weight:600}.results-table th:first-child{width:68px}.results-table th:nth-child(2){width:35%}
 
 /* Workspace */
 :root { --bg:#0e1013; --side:#131519; --panel:#181b20; --input:#101216; --line:#2c3037; --muted:#a4abb7; --accent:#b9f672; font-size:14px }
@@ -165,7 +165,8 @@ kbd { display:inline-block; padding:1px 5px; background:#2a2a30; border:1px soli
 .result-tools .check input { flex:none }
 .exports select { flex:0 0 92px }
 .exports button:last-child:not(.secondary) { margin-left:auto }
-.merged th:first-child { width:32% }
+.merged th:nth-child(2) { width:29% }
+.merged th:nth-child(4) { width:18% }
 .merged details { margin:0; padding:0; border:none }
 .merged details p { padding-top:6px }
 @media(max-width:760px) {
@@ -184,6 +185,8 @@ kbd { display:inline-block; padding:1px 5px; background:#2a2a30; border:1px soli
  .merged thead { display:none }
  .merged tr { display:grid; grid-template-columns:1fr auto; padding:12px 0; border-bottom:1px solid var(--line) }
  .merged td { border:0; padding:2px 0 }
- .merged td:first-child,.merged td:last-child { grid-column:1/-1; font-weight:600 }
+ .merged td:first-child { grid-column:2;grid-row:1 }
+ .merged td:nth-child(2) { grid-column:1;grid-row:1;font-weight:600 }
+ .merged td:last-child { grid-column:1/-1; font-weight:600 }
  .merged td:last-child { color:var(--muted) }
 }

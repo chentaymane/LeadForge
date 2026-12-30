@@ -1,18 +1,44 @@
-<div align="center">
-  <img src="web/logo.svg" width="80" height="80" alt="LeadForge">
-  <h1>LeadForge</h1>
-  <p>Find business contacts, verify lists, and preview personalized emails in your browser.</p>
-  <a href="https://github.com/chentaymane/LeadForge/actions/workflows/ci.yml"><img src="https://github.com/chentaymane/LeadForge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b9f672" alt="MIT license"></a>
-</div>
+![LeadForge — Open-source lead discovery and email verification](docs/media/leadforge.svg)
 
-LeadForge runs a local web server and opens a dark workspace in your default browser. The interface is built into the executable. Standard discovery and file verification work without an AI account. Sending requires an SMTP account.
+<p align="center">
+  <a href="https://github.com/chentaymane/LeadForge/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/chentaymane/LeadForge/actions/workflows/ci.yml/badge.svg?branch=master"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-283e24"></a>
+  <a href="go.mod"><img alt="Go 1.26.12" src="https://img.shields.io/badge/Go-1.26.12-156781"></a>
+  <a href="docs/setup.md"><img alt="Runs locally" src="https://img.shields.io/badge/runs-locally-21272c"></a>
+</p>
 
-**Upgrading from 7.x or earlier?** Version 8 moves all workflows into the browser. The old search flags and task commands have been removed. Existing settings and files stay in your LeadForge folder. Reinstall from the updated source and restart the server.
+**Turn overlapping searches into one contact list.** LeadForge finds business emails on public websites, merges duplicate addresses and lets you check where each contact came from. Run it locally in your browser with a single Go executable. Standard search works without an AI key.
 
-## Get started
+<p align="center">
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="docs/media/demo.mp4">Watch the 15-second demo</a> ·
+  <a href="docs/setup.md">Setup guide</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-Install [Go 1.26.12 or newer](https://go.dev/dl/), then clone the project.
+[![Search three types of shops, inspect a duplicate across reports and export the filtered list](docs/media/demo.gif)](docs/media/demo.mp4)
+
+*The demo uses fictional businesses and simulated verification statuses. View full-size screenshots of [Discovery](docs/media/discovery.jpg), [Results](docs/media/results.jpg) and [duplicate review](docs/media/sources.jpg).*
+
+## How it works
+
+**Find potential stockists.** If you publish coloring books, use **Find buyers** to look for shops that might carry them. Or enter bookshops, gift shops and art stores on separate lines in **Multi-search**. Each query gets its own target and time budget.
+
+**Review the overlap.** The demo starts with 26 matches across three reports. LeadForge keeps 20 distinct email addresses. Choose **Duplicates only** and expand **Found in** to see why one shop appeared in all three searches.
+
+**Use the list.** Filter by name, email or status. Export every matching row across pages or choose **Verify matches**. You can also import an existing list and preview a personalized message for each eligible contact.
+
+| Task | What you need |
+| --- | --- |
+| Search websites and export results | A network connection for discovery. Saved reports remain on your computer. |
+| Check an existing list | A CSV, TSV, TXT or JSON file. Domain checks use DNS. SMTP checks are optional. |
+| Get AI help | A local model through Ollama or LM Studio, or a supported hosted provider. |
+| Preview email templates | A contact list, a From address and a template. |
+| Send reviewed messages | Your own SMTP account and explicit confirmation in the browser. |
+
+## Quick start
+
+Install [Go 1.26.12](https://go.dev/dl/) or newer, then run the following commands.
 
 ```sh
 git clone https://github.com/chentaymane/LeadForge.git
@@ -20,64 +46,21 @@ cd LeadForge
 go run .
 ```
 
-To install a reusable launcher, run `./install.sh` on macOS or Linux, or `.\install.ps1` in Windows PowerShell. Both installers update the project executable and install a copy on your user path or in your selected directory.
+Your browser opens the local workspace. Keep the process running while you work. If the browser stays closed, open the URL printed at startup.
 
-Launch **leadforge** from the installed executable or run `leadforge`. Keep the server running while you work. If your browser does not open, use the local URL printed at startup. For a fixed address, run `leadforge --port 8080 --no-open` and open [localhost on port 8080](http://127.0.0.1:8080/). Stop the server with Ctrl+C.
+**Try a preview without an account.** In **Email sender**, choose [the sample CSV](docs/shops.csv) from your clone, enter `publisher@example.org` as the From address, click **Load example**, then **Preview messages**. In Activity, expand the two messages and check the skipped contact. No SMTP credentials are required for this preview.
 
-## Find buyers for a product
+## Setup and privacy
 
-1. Open **Discovery** and choose **Find buyers**.
-2. Enter `coloring books` as the product and `Paris, France` as the location. This searches for businesses that could stock the product.
-3. Set **Email target** to 50 and **Time budget** to `30m`. Leave **Include business inboxes** enabled to include addresses such as `sales@`.
-4. Choose **Start discovery**. In **Activity**, follow progress, stop the run, or download reports.
+- [Install the launcher or upgrade an older version](docs/setup.md#installation).
+- [Configure search, AI and email delivery](docs/setup.md#configure-the-workspace).
+- [Find saved reports and understand what leaves your machine](docs/setup.md#files-and-privacy).
+- [Troubleshoot searches and connections](docs/setup.md#troubleshooting).
 
-The target counts unique matching addresses. A deadline or exhausted sources can leave you with fewer results. **By niche** searches for a type of business directly. **Websites & people** accepts known sites, names, or a business domain.
+A domain with mail routing can still reject a specific address. Verification and SMTP acceptance cannot guarantee inbox placement. Contact only people you have permission to email and honor opt-outs.
 
-## Combine searches and check duplicates
+## Contribute
 
-Select **Multi-search** in **By niche** or **Find buyers** and enter one query per line. You can also paste several lines directly. For example, try these business categories together.
+Run `go test ./...`, `go vet ./...` and `node --check web/app.js` before submitting changes. The tests use local fixtures and require no paid AI or SMTP account.
 
-```text
-Independent bookstores
-Toy shops
-Museum gift shops
-```
-
-Each submission accepts up to 50 distinct queries. Repeated lines are skipped automatically. Each query uses the same location and its own target and time budget. Two searches run at once. Use **Activity** to stop an active search or cancel one in the queue.
-
-**Results** combines the discovery reports in your workspace, including partial results and reports from previous sessions. You can choose one batch instead. Matching ignores capitalization and surrounding spaces in email addresses. **Duplicates merged** counts extra rows. Select **Duplicates only** and expand **Found in** to see where an address appeared. Original reports stay intact.
-
-Search or filter the table, then export all matching contacts across pages as CSV, JSON, or an email-only TXT file. **Verify matches** copies that selection to Verification for review. Uploaded verification files and sender previews stay separate from the discovery list.
-
-## Verify and send
-
-| Tool | What to do |
-| --- | --- |
-| **Activity** | Search contacts by email, name, or company. Filter by status and browse 25 rows at a time. **Verify full list** uses the whole discovery export, regardless of the current filter. |
-| **Verification** | Choose a workspace export or upload TXT, CSV, TSV, or JSON up to 10 MiB. Download the full report or open the ready list in the sender. |
-| **Settings** | Configure your SMTP hostname, port, encryption, and sender address. The optional AI panel supports local models and hosted providers. **Run diagnostics** tests the configured AI connection. |
-| **Email sender** | Load an example or write a subject and message with fields such as `{{.first_name}}` and `{{.business_name}}`. Add a suppression list if needed. Preview the rendered messages and review skipped contacts. |
-
-To test a template, enter your own **Test inbox**, generate a preview, and confirm the test. Clear the test address and generate a new preview before reviewing a batch. Sending always requires confirmation. Use only contacts you have permission to email and honor opt-outs.
-
-A `domain_valid` result means the domain has mail routing. Optional SMTP verification checks recipient acceptance without delivering a message. Neither verification nor SMTP acceptance guarantees inbox placement.
-
-## Files and privacy
-
-- The server listens on the loopback interface. Search queries, website requests, DNS checks, and optional SMTP checks can use the network.
-- AI-assisted searches and the AI agent can share queries, website text, and contact details with the selected provider. Choose **Standard search** to leave AI off.
-- Settings and saved AI keys live in `~/.leadforge/config.json`. An SMTP password entered in Settings lasts for the server session. Keep the configuration directory private.
-- **Activity** lists the current session. Uploaded lists, templates, previews, and reports remain in `~/.leadforge/workspace/run-*`. Import a saved CSV to reuse it after restarting. Delivery history is stored in `workspace/delivery.jsonl`. Set `LEADFORGE_CONFIG_DIR` to change the base directory.
-- Discovery exports CSV, XLSX, JSON, JSONL, TSV, HTML, Markdown, and plain text. Verification produces a full CSV and JSON report plus a ready CSV.
-
-## Development
-
-The Go server embeds `web/` at build time. Restart `go run .` after editing HTML, CSS, JavaScript, or SVG assets. No frontend package manager is required.
-
-```sh
-go test ./...
-go vet ./...
-node --check web/app.js
-```
-
-[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT license](LICENSE) · [Third-party notices](third_party/)
+[Pick a first task](CONTRIBUTING.md) · [Report a bug](https://github.com/chentaymane/LeadForge/issues/new?template=bug.yml) · [Share the demo](docs/share.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [License](LICENSE) · [Third-party notices](third_party/)

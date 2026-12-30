@@ -6,22 +6,25 @@ import (
 	"runtime"
 )
 
-func runDoctor() {
+func runDoctor() error {
 	fmt.Printf("%s v%s · %s\nSettings file: %s\n", appName, version, runtime.Version(), configPath())
-	if _, err := os.Stat(configDir()); err != nil {
-		fmt.Println("Storage:", err)
-	} else {
-		fmt.Println("Storage available")
+	if err := os.MkdirAll(configDir(), 0700); err != nil {
+		return fmt.Errorf("open settings folder: %w", err)
 	}
+	if !dirWritable(configDir()) {
+		return fmt.Errorf("cannot write to the settings folder %s", configDir())
+	}
+	fmt.Println("Settings folder is writable.")
 	ai := resolveAIConfig(defaultOptions())
 	if !ai.Available || ai.Provider == nil {
 		fmt.Println("Choose an AI provider in Settings to test the connection.")
-		return
+		return nil
 	}
 	fmt.Println("AI provider:", describeAI(ai))
-	if response, err := testAI(ai); err != nil {
-		fmt.Println("Connection failed:", err)
-	} else {
-		fmt.Println("Connected:", response)
+	response, err := testAI(ai)
+	if err != nil {
+		return fmt.Errorf("AI connection failed: %w", err)
 	}
+	fmt.Println("Connected:", response)
+	return nil
 }

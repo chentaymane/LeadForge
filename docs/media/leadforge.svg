@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="264" viewBox="0 0 1200 264" role="img" aria-labelledby="title">
+  <title id="title">LeadForge — Open-source lead discovery and email verification</title>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".25"><stop stop-color="#0e1116"/><stop offset="1" stop-color="#203328"/></linearGradient>
+    <linearGradient id="sweep" x2=".8" y2=".4"><stop stop-color="#b9f672" stop-opacity="0"/><stop offset="1" stop-color="#b9f672" stop-opacity=".5"/></linearGradient>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#ccfb8e" opacity=".18"/></pattern>
+    <clipPath id="frame"><rect width="1200" height="264" rx="22"/></clipPath>
+    <g id="point" fill="#b9f672"><circle r="14" opacity=".12"/><circle r="8" opacity=".22"/><circle r="4"/></g>
+    <g id="logo">
+      <rect width="64" height="64" rx="15" fill="#b9f672"/>
+      <path fill="#121b10" d="M12 13h10v28h10l-6 10H12zm16 0h27l-6 10H28zm0 14h19l-6 10H28z"/>
+    </g>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="264" fill="url(#bg)"/>
+    <rect x="750" width="450" height="264" fill="url(#grid)"/>
+    <g transform="translate(976 137)">
+      <g fill="none" stroke="#b9f672" stroke-opacity=".26">
+        <circle r="46"/><circle r="92"/><circle r="138"/><circle r="184"/><circle r="230"/>
+        <circle r="149" stroke-width="7" stroke-dasharray="1 7"/>
+        <path d="M-230 0H230M0-145V145M-145-145L145 145M-145 145L145-145" opacity=".6"/>
+      </g>
+      <path d="M0 0L-53-176A184 184 0 0 1 159-92Z" fill="url(#sweep)"/>
+      <path d="M0 0L159-92" stroke="#b9f672" stroke-width="2"/>
+      <use xlink:href="#point" x="-74" y="-55"/><use xlink:href="#point" x="116" y="-75"/>
+      <use xlink:href="#point" x="-160" y="91"/><use xlink:href="#point" x="57" y="72"/>
+      <use xlink:href="#point" x="168" y="75"/><use xlink:href="#logo" x="-32" y="-32"/>
+    </g>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <text x="55" y="134" font-size="96" font-weight="700" letter-spacing="-5" fill="#f3f5f2">Lead<tspan fill="#b9f672">Forge</tspan></text>
+      <text x="61" y="194" font-size="29" fill="#d3ddd7">Open-source lead discovery and email verification</text>
+    </g>
+  </g>
+</svg>

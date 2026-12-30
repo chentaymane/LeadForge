@@ -9,3 +9,7 @@
 *.exe binary
 *.xlsx binary
 *.png binary
+
+*.gif binary
+*.mp4 binary
+*.jpg binary

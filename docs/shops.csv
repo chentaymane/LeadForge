@@ -1,0 +1,4 @@
+email,person_name,business_name,verification_status,unsubscribed
+hello@acornbooks.example,Mina Lee,Acorn Books,domain_valid,false
+hello@atlaspaper.example,Alex Hill,Atlas Paper,valid,false
+hello@birchink.example,Sam Ali,Birch & Ink,domain_valid,true

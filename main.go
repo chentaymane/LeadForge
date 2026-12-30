@@ -255,11 +255,10 @@ func runWorker() error {
 	case task.Verification != nil:
 		return verifyList(*task.Verification)
 	case task.Diagnostics:
-		runDoctor()
+		return runDoctor()
 	default:
 		return errors.New("empty workspace job")
 	}
-	return nil
 }
 
 func launch(args []string) error {

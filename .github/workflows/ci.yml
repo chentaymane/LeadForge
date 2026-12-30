@@ -27,6 +27,10 @@ jobs:
       - name: Format check
         shell: bash
         run: test -z "$(gofmt -l .)"
+      - name: Set up Node for browser checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Check browser JavaScript
         run: node --check web/app.js
       - name: Test
